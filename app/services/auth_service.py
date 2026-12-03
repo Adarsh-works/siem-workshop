@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from flask import current_app
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
 
-from app.extensions import db
-from app.logging.logger import get_client_ip, get_siem_logger
+from app.logging.logger import SiemLogger
 from app.models import User, utcnow
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
@@ -23,9 +23,17 @@ def validate_email(email: str) -> bool:
     return bool(email and len(email) <= 120 and _EMAIL_RE.match(email))
 
 
-def authenticate_user(identifier: str, password: str) -> tuple[User | None, str | None]:
+def authenticate_user(
+    db: Session,
+    identifier: str,
+    password: str,
+    *,
+    client_ip: str,
+    max_failed_logins: int,
+    lockout_minutes: int,
+    logger: SiemLogger,
+) -> tuple[User | None, str | None]:
     """Authenticate by username or email with lockout enforcement and logging."""
-    logger = get_siem_logger()
     cleaned_id = (identifier or "").strip()
     if not cleaned_id or not password:
         logger.log_event(
@@ -38,9 +46,11 @@ def authenticate_user(identifier: str, password: str) -> tuple[User | None, str 
         )
         return None, "Username/email and password are required."
 
-    user = User.query.filter(
-        (User.username == cleaned_id) | (User.email == cleaned_id.lower())
-    ).first()
+    user = (
+        db.query(User)
+        .filter(or_(User.username == cleaned_id, User.email == cleaned_id.lower()))
+        .first()
+    )
 
     if user is None:
         logger.log_event(
@@ -88,13 +98,11 @@ def authenticate_user(identifier: str, password: str) -> tuple[User | None, str 
         return None, "Account is temporarily locked due to repeated failed login attempts."
 
     if not user.check_password(password):
-        max_failures = int(current_app.config.get("MAX_FAILED_LOGINS", 5))
-        lock_minutes = int(current_app.config.get("LOCKOUT_DURATION_MINUTES", 15))
         user.failed_login_attempts += 1
 
-        if user.failed_login_attempts >= max_failures:
-            user.locked_until = now + timedelta(minutes=lock_minutes)
-            db.session.commit()
+        if user.failed_login_attempts >= max_failed_logins:
+            user.locked_until = now + timedelta(minutes=lockout_minutes)
+            db.commit()
             logger.log_event(
                 "authentication",
                 "LOGIN_FAILED",
@@ -107,11 +115,11 @@ def authenticate_user(identifier: str, password: str) -> tuple[User | None, str 
             logger.log_event(
                 "authentication",
                 "ACCOUNT_LOCKED",
-                f"Account '{user.username}' locked for {lock_minutes} minutes after {user.failed_login_attempts} failed logins",
+                f"Account '{user.username}' locked for {lockout_minutes} minutes after {user.failed_login_attempts} failed logins",
                 severity="CRITICAL",
                 username=user.username,
                 status_code=423,
-                details={"failed_attempts": user.failed_login_attempts, "lockout_minutes": lock_minutes},
+                details={"failed_attempts": user.failed_login_attempts, "lockout_minutes": lockout_minutes},
             )
             logger.log_event(
                 "security",
@@ -122,17 +130,17 @@ def authenticate_user(identifier: str, password: str) -> tuple[User | None, str 
                 status_code=423,
                 details={"indicator": "BRUTE_FORCE_THRESHOLD", "failed_attempts": user.failed_login_attempts},
             )
-            return None, f"Account locked for {lock_minutes} minutes due to too many failed login attempts."
+            return None, f"Account locked for {lockout_minutes} minutes due to too many failed login attempts."
 
-        db.session.commit()
+        db.commit()
         logger.log_event(
             "authentication",
             "LOGIN_FAILED",
-            f"Authentication failed for '{user.username}' (attempt {user.failed_login_attempts}/{max_failures})",
+            f"Authentication failed for '{user.username}' (attempt {user.failed_login_attempts}/{max_failed_logins})",
             severity="WARNING",
             username=user.username,
             status_code=401,
-            details={"failed_attempts": user.failed_login_attempts, "max_attempts": max_failures},
+            details={"failed_attempts": user.failed_login_attempts, "max_attempts": max_failed_logins},
         )
         return None, "Invalid username/email or password."
 
@@ -140,8 +148,8 @@ def authenticate_user(identifier: str, password: str) -> tuple[User | None, str 
     user.failed_login_attempts = 0
     user.locked_until = None
     user.last_login_at = now
-    user.last_login_ip = get_client_ip()
-    db.session.commit()
+    user.last_login_ip = client_ip
+    db.commit()
 
     logger.log_event(
         "authentication",
@@ -156,10 +164,15 @@ def authenticate_user(identifier: str, password: str) -> tuple[User | None, str 
 
 
 def register_user(
-    username: str, email: str, full_name: str, password: str
+    db: Session,
+    username: str,
+    email: str,
+    full_name: str,
+    password: str,
+    *,
+    logger: SiemLogger,
 ) -> tuple[User | None, str | None]:
     """Validate and register a new normal user account."""
-    logger = get_siem_logger()
     clean_username = (username or "").strip()
     clean_email = (email or "").strip().lower()
     clean_name = (full_name or "").strip()
@@ -208,9 +221,11 @@ def register_user(
         )
         return None, "Password must be at least 8 characters long."
 
-    existing = User.query.filter(
-        (User.username == clean_username) | (User.email == clean_email)
-    ).first()
+    existing = (
+        db.query(User)
+        .filter(or_(User.username == clean_username, User.email == clean_email))
+        .first()
+    )
     if existing is not None:
         logger.log_event(
             "security",
@@ -230,8 +245,9 @@ def register_user(
         is_active=True,
     )
     user.set_password(password)
-    db.session.add(user)
-    db.session.commit()
+    db.add(user)
+    db.commit()
+    db.refresh(user)
 
     logger.log_event(
         "authentication",
@@ -246,14 +262,16 @@ def register_user(
 
 
 def update_user_profile(
+    db: Session,
     user: User,
     full_name: str,
     email: str,
     current_password: str = "",
     new_password: str = "",
+    *,
+    logger: SiemLogger,
 ) -> tuple[bool, str]:
     """Update authenticated user's profile and optionally change password."""
-    logger = get_siem_logger()
     clean_name = (full_name or "").strip()
     clean_email = (email or "").strip().lower()
 
@@ -277,7 +295,7 @@ def update_user_profile(
         )
         return False, "Please provide a valid email address."
 
-    conflict = User.query.filter(User.email == clean_email, User.id != user.id).first()
+    conflict = db.query(User).filter(User.email == clean_email, User.id != user.id).first()
     if conflict is not None:
         return False, "Email address is already in use by another account."
 
@@ -300,7 +318,7 @@ def update_user_profile(
 
     user.full_name = clean_name
     user.email = clean_email
-    db.session.commit()
+    db.commit()
 
     logger.log_event(
         "application",

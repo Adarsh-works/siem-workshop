@@ -1,6 +1,6 @@
 # SIEM Lab Portal — Cybersecurity Telemetry & Log Generation Application
 
-**SIEM Lab Portal** is a full-stack Python Flask web application engineered for cybersecurity SIEM workshops. Every authentication flow, database query, HTTP request, file operation, CRUD action, and security anomaly produces structured **JSON Lines (`.jsonl`)** telemetry ready for ingestion into **Splunk Enterprise**.
+**SIEM Lab Portal** is a full-stack Python **FastAPI** web application engineered for cybersecurity SIEM workshops. Every authentication flow, database query, HTTP request, file operation, CRUD action, and security anomaly produces structured **JSON Lines (`.jsonl`)** telemetry ready for ingestion into **Splunk Enterprise**.
 
 ---
 
@@ -57,7 +57,7 @@ python scripts/seed_data.py
 python run.py
 ```
 
-Open `http://127.0.0.1:5000` in your browser and sign in with your admin account.
+Open `http://127.0.0.1:5000` in your browser and sign in with your admin account (interactive OpenAPI docs are also available at `http://127.0.0.1:5000/docs`).
 
 ---
 

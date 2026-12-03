@@ -1,4 +1,4 @@
-"""Structured JSONL logging, redaction, fault-tolerance, and SQLAlchemy/Flask hook tests."""
+"""Structured JSONL logging, redaction, fault-tolerance, and SQLAlchemy/FastAPI hook tests."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from app.extensions import db
 from app.logging.logger import CATEGORY_FILES, SiemLogger, redact_secrets
 from tests.conftest import login_client
 
@@ -32,7 +31,6 @@ def test_secret_redaction_strips_credentials():
 
 
 def test_logging_failure_never_crashes_application(tmp_path):
-    # Create a regular file where a directory is expected so mkdir/open fails
     blocker = tmp_path / "not_a_dir"
     blocker.write_text("blocker", encoding="utf-8")
 
@@ -46,24 +44,20 @@ def test_logging_failure_never_crashes_application(tmp_path):
 def test_http_and_database_hooks_emit_valid_jsonl(app, client, admin_user, read_logs):
     login_client(client, "secadmin", "AdminPass#2026")
 
-    # 200 GET & PAGE_ACCESS
     dash_resp = client.get("/dashboard")
     assert dash_resp.status_code == 200
 
-    # 404
     not_found = client.get("/does-not-exist-xyz")
     assert not_found.status_code == 404
 
-    # Suspicious query probe
     probe_resp = client.get("/activities?q=' OR 1=1 --")
     assert probe_resp.status_code == 200
 
-    # Real DB query error
-    with app.app_context():
+    with app.state.session_factory() as db:
         try:
-            db.session.execute(text("SELECT * FROM nonexistent_table_abc"))
+            db.execute(text("SELECT * FROM nonexistent_table_abc"))
         except Exception:
-            db.session.rollback()
+            db.rollback()
 
     web_logs = read_logs("web")
     db_logs = read_logs("database")
@@ -79,8 +73,7 @@ def test_http_and_database_hooks_emit_valid_jsonl(app, client, admin_user, read_
     assert any(e["event_type"] == "DB_QUERY_EXECUTED" for e in db_logs)
     assert any(e["event_type"] == "DB_QUERY_ERROR" for e in db_logs)
 
-    # Validate single-line JSONL schema & UTC Z timestamp across all created files
-    log_dir = Path(app.config["LOG_DIR"])
+    log_dir = Path(app.state.settings.LOG_DIR)
     required_keys = {
         "timestamp",
         "application",

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import socket
-from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -32,8 +31,9 @@ class Config:
     """Base configuration loaded from environment variables."""
 
     APP_NAME: str = os.getenv("APP_NAME", "siem-lab-portal")
-    ENVIRONMENT: str = os.getenv("FLASK_ENV", "development")
+    ENVIRONMENT: str = os.getenv("FLASK_ENV", os.getenv("APP_ENV", "development"))
     APP_HOST: str = os.getenv("APP_HOST", socket.gethostname())
+    TESTING: bool = False
 
     SECRET_KEY: str = os.getenv(
         "SECRET_KEY",
@@ -42,10 +42,6 @@ class Config:
 
     # Database
     SQLALCHEMY_DATABASE_URI: str = _default_database_uri()
-    SQLALCHEMY_TRACK_MODIFICATIONS: bool = False
-    SQLALCHEMY_ENGINE_OPTIONS: dict = {
-        "pool_pre_ping": True,
-    }
     DB_SLOW_QUERY_THRESHOLD_MS: float = float(
         os.getenv("DB_SLOW_QUERY_THRESHOLD_MS", "100")
     )
@@ -57,26 +53,22 @@ class Config:
     SESSION_COOKIE_SECURE: bool = _parse_bool(
         os.getenv("SESSION_COOKIE_SECURE"), False
     )
-    SESSION_COOKIE_SAMESITE: str = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
-    REMEMBER_COOKIE_HTTPONLY: bool = True
-    REMEMBER_COOKIE_SAMESITE: str = "Lax"
-    PERMANENT_SESSION_LIFETIME: timedelta = timedelta(
-        minutes=int(os.getenv("PERMANENT_SESSION_LIFETIME_MINUTES", "60"))
+    SESSION_COOKIE_SAMESITE: str = os.getenv("SESSION_COOKIE_SAMESITE", "lax").lower()
+    PERMANENT_SESSION_LIFETIME_MINUTES: int = int(
+        os.getenv("PERMANENT_SESSION_LIFETIME_MINUTES", "60")
     )
     MAX_FAILED_LOGINS: int = int(os.getenv("MAX_FAILED_LOGINS", "5"))
     LOCKOUT_DURATION_MINUTES: int = int(os.getenv("LOCKOUT_DURATION_MINUTES", "15"))
 
-    # CSRF & Forms
-    WTF_CSRF_ENABLED: bool = True
-    WTF_CSRF_TIME_LIMIT: int = 3600
+    # CSRF Protection
+    CSRF_ENABLED: bool = True
 
     # Rate Limiting
     RATELIMIT_ENABLED: bool = _parse_bool(os.getenv("RATELIMIT_ENABLED"), True)
-    RATELIMIT_DEFAULT: str = os.getenv("RATELIMIT_DEFAULT", "200 per minute")
-    RATELIMIT_LOGIN: str = os.getenv("RATELIMIT_LOGIN", "10 per minute")
-    RATELIMIT_REGISTER: str = os.getenv("RATELIMIT_REGISTER", "5 per minute")
+    RATELIMIT_DEFAULT: str = os.getenv("RATELIMIT_DEFAULT", "200/minute")
+    RATELIMIT_LOGIN: str = os.getenv("RATELIMIT_LOGIN", "10/minute")
+    RATELIMIT_REGISTER: str = os.getenv("RATELIMIT_REGISTER", "5/minute")
     RATELIMIT_STORAGE_URI: str = os.getenv("RATELIMIT_STORAGE_URI", "memory://")
-    RATELIMIT_HEADERS_ENABLED: bool = True
 
     # File Uploads
     UPLOAD_FOLDER: str = os.getenv("UPLOAD_FOLDER", str(BASE_DIR / "uploads"))
@@ -115,6 +107,6 @@ class TestingConfig(Config):
 
     TESTING: bool = True
     ENVIRONMENT: str = "testing"
-    WTF_CSRF_ENABLED: bool = False
+    CSRF_ENABLED: bool = False
     RATELIMIT_ENABLED: bool = False
     SESSION_COOKIE_SECURE: bool = False

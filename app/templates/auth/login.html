@@ -22,7 +22,7 @@
       {% endif %}
     {% endwith %}
 
-    <form method="POST" action="{{ url_for('auth.login', next=request.args.get('next')) }}">
+    <form method="POST" action="{{ url_for('auth.login', next=request.query_params.get('next')) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
       <div class="mb-3">

@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/siem.css') }}">
 </head>
 <body>
-{% if current_user.is_authenticated %}
+{% if current_user and current_user.is_authenticated %}
 <div class="app-shell">
   <aside id="app-sidebar" class="app-sidebar" aria-label="Primary Sidebar">
     <div class="brand-header">
@@ -27,13 +27,13 @@
       <ul class="sidebar-nav">
         <li>
           <a class="sidebar-link" href="{{ url_for('dashboard.index') }}"
-             {% if request.endpoint == 'dashboard.index' %}aria-current="page"{% endif %}>
+             {% if route_name == 'dashboard.index' %}aria-current="page"{% endif %}>
             <span>Dashboard</span>
           </a>
         </li>
         <li>
           <a class="sidebar-link" href="{{ url_for('security.index') }}"
-             {% if request.endpoint == 'security.index' %}aria-current="page"{% endif %}>
+             {% if route_name == 'security.index' %}aria-current="page"{% endif %}>
             <span>Security Monitoring</span>
           </a>
         </li>
@@ -44,13 +44,13 @@
       <ul class="sidebar-nav">
         <li>
           <a class="sidebar-link" href="{{ url_for('activities.index') }}"
-             {% if request.blueprint == 'activities' %}aria-current="page"{% endif %}>
+             {% if blueprint_name == 'activities' %}aria-current="page"{% endif %}>
             <span>Activity Records</span>
           </a>
         </li>
         <li>
           <a class="sidebar-link" href="{{ url_for('files.index') }}"
-             {% if request.blueprint == 'files' %}aria-current="page"{% endif %}>
+             {% if blueprint_name == 'files' %}aria-current="page"{% endif %}>
             <span>File Vault</span>
           </a>
         </li>
@@ -61,7 +61,7 @@
       <ul class="sidebar-nav">
         <li>
           <a class="sidebar-link" href="{{ url_for('users.index') }}"
-             {% if request.blueprint == 'users' %}aria-current="page"{% endif %}>
+             {% if blueprint_name == 'users' %}aria-current="page"{% endif %}>
             <span>User Management</span>
           </a>
         </li>
@@ -72,7 +72,7 @@
       <ul class="sidebar-nav">
         <li>
           <a class="sidebar-link" href="{{ url_for('auth.profile') }}"
-             {% if request.endpoint == 'auth.profile' %}aria-current="page"{% endif %}>
+             {% if route_name == 'auth.profile' %}aria-current="page"{% endif %}>
             <span>My Profile</span>
           </a>
         </li>

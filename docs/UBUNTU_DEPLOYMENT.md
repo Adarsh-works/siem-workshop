@@ -41,7 +41,7 @@ sudo -u siemlab chmod 600 /opt/siem-lab-portal/.env
 ```
 
 Edit `/opt/siem-lab-portal/.env`:
-- `FLASK_ENV=production`
+- `APP_ENV=production`
 - `SECRET_KEY=<generate with: python3 -c "import secrets; print(secrets.token_hex(32))">`
 - `DATABASE_URL=postgresql+psycopg2://siem_user:<PASSWORD>@localhost:5432/siem_lab`
 - `PROXY_FIX_ENABLED=true`

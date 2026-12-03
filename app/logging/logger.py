@@ -1,7 +1,9 @@
-"""Centralized structured JSON Lines (JSONL) logger with secret redaction."""
+"""Centralized structured JSON Lines (JSONL) logger with contextvars & secret redaction."""
 
 from __future__ import annotations
 
+import contextvars
+import json
 import logging
 import re
 import socket
@@ -12,12 +14,9 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
-from flask import current_app, g, has_request_context, request
-from flask_login import current_user
+from fastapi import Request
 
 from app.services.hec_service import SplunkHECForwarder
-
-import json
 
 CATEGORY_FILES: dict[str, str] = {
     "application": "application.jsonl",
@@ -50,6 +49,43 @@ _KV_SECRET_RE = re.compile(
     r"((?:password|passwd|secret|token|api_key|session_id)\s*[=:]\s*)([^\s,;\"']+)",
     re.IGNORECASE,
 )
+
+# Async-safe per-request context populated by FastAPI middleware & auth dependencies
+_request_ctx_var: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "siem_request_ctx", default=None
+)
+_active_siem_logger: "SiemLogger | None" = None
+
+
+def set_request_log_context(
+    *,
+    request_id: str | None = None,
+    username: str | None = None,
+    source_ip: str | None = None,
+    http_method: str | None = None,
+    endpoint: str | None = None,
+) -> contextvars.Token:
+    """Set request metadata in the current async/thread context."""
+    ctx = {
+        "request_id": request_id,
+        "username": username,
+        "source_ip": source_ip,
+        "http_method": http_method,
+        "endpoint": endpoint,
+    }
+    return _request_ctx_var.set(ctx)
+
+
+def update_request_log_username(username: str | None) -> None:
+    """Update username in the active request context dict in-place across threadpools."""
+    current = _request_ctx_var.get()
+    if current is not None:
+        current["username"] = username
+
+
+def reset_request_log_context(token: contextvars.Token) -> None:
+    """Restore previous contextvar state after request completes."""
+    _request_ctx_var.reset(token)
 
 
 def utc_timestamp_iso() -> str:
@@ -87,14 +123,20 @@ def redact_secrets(value: Any, _depth: int = 0) -> Any:
     return value
 
 
-def get_client_ip() -> str:
-    """Resolve client IP safely from Flask request context."""
-    if not has_request_context():
+def get_client_ip(request: Request | None = None) -> str:
+    """Resolve client IP safely from FastAPI request or active context."""
+    if request is not None:
+        forwarded_for = request.headers.get("x-forwarded-for", "").strip()
+        if forwarded_for:
+            return forwarded_for.split(",")[0].strip()[:64]
+        if request.client and request.client.host:
+            return str(request.client.host)[:64]
         return "127.0.0.1"
-    forwarded_for = request.headers.get("X-Forwarded-For", "").strip()
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()[:64]
-    return (request.remote_addr or "127.0.0.1")[:64]
+
+    ctx = _request_ctx_var.get()
+    if ctx and ctx.get("source_ip"):
+        return str(ctx["source_ip"])[:64]
+    return "127.0.0.1"
 
 
 class JsonLinesFormatter(logging.Formatter):
@@ -205,7 +247,8 @@ class SiemLogger:
                 cat_logger.removeHandler(handler)
 
     def _resolve_context(self) -> dict[str, Any]:
-        if not has_request_context():
+        ctx = _request_ctx_var.get()
+        if not ctx:
             return {
                 "username": None,
                 "source_ip": None,
@@ -213,21 +256,12 @@ class SiemLogger:
                 "endpoint": None,
                 "request_id": uuid.uuid4().hex[:16],
             }
-
-        username = None
-        try:
-            if current_user and getattr(current_user, "is_authenticated", False):
-                username = getattr(current_user, "username", None)
-        except Exception:
-            username = None
-
-        req_id = getattr(g, "request_id", None) or uuid.uuid4().hex[:16]
         return {
-            "username": username,
-            "source_ip": get_client_ip(),
-            "http_method": request.method,
-            "endpoint": request.path,
-            "request_id": req_id,
+            "username": ctx.get("username"),
+            "source_ip": ctx.get("source_ip"),
+            "http_method": ctx.get("http_method"),
+            "endpoint": ctx.get("endpoint"),
+            "request_id": ctx.get("request_id") or uuid.uuid4().hex[:16],
         }
 
     def log_event(
@@ -294,11 +328,18 @@ class SiemLogger:
             return None
 
 
-def get_siem_logger() -> SiemLogger:
-    """Retrieve the active SiemLogger from current Flask app, or a safe fallback."""
-    try:
-        if current_app and "siem_logger" in current_app.extensions:
-            return current_app.extensions["siem_logger"]
-    except RuntimeError:
-        pass
+def set_default_siem_logger(logger: SiemLogger) -> None:
+    """Register the active application SiemLogger fallback."""
+    global _active_siem_logger
+    _active_siem_logger = logger
+
+
+def get_siem_logger(request: Request | None = None) -> SiemLogger:
+    """Retrieve the active SiemLogger from FastAPI app.state or fallback."""
+    if request is not None and hasattr(request.app, "state"):
+        logger = getattr(request.app.state, "siem_logger", None)
+        if logger is not None:
+            return logger
+    if _active_siem_logger is not None:
+        return _active_siem_logger
     return SiemLogger()

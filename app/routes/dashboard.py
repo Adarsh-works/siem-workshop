@@ -1,25 +1,31 @@
-"""Admin Dashboard routes."""
+"""Admin Dashboard route."""
 
 from __future__ import annotations
 
-from flask import Blueprint, current_app, render_template
-from flask_login import login_required
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
 
-from app.routes import admin_required
+from app.database import get_db
+from app.models import User
+from app.security import require_admin
 from app.services.stats_service import get_dashboard_stats
+from app.templating import render_page
 
-dashboard_bp = Blueprint("dashboard", __name__)
+router = APIRouter(tags=["Dashboard"])
 
 
-@dashboard_bp.route("/dashboard")
-@login_required
-@admin_required
-def index():
-    stats = get_dashboard_stats(current_app.config["LOG_DIR"])
-    gen_manager = current_app.extensions.get("log_generator_manager")
+@router.get("/dashboard", name="dashboard.index")
+def index(
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    settings = request.app.state.settings
+    stats = get_dashboard_stats(db, settings.LOG_DIR)
+    gen_manager = getattr(request.app.state, "log_generator_manager", None)
     generator_status = gen_manager.status() if gen_manager else {"running": False}
-    return render_template(
+    return render_page(
+        request,
         "dashboard/index.html",
-        stats=stats,
-        generator_status=generator_status,
+        {"stats": stats, "generator_status": generator_status},
     )

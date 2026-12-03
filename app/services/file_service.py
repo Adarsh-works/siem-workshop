@@ -7,11 +7,10 @@ import os
 import uuid
 from pathlib import Path
 
-from werkzeug.datastructures import FileStorage
+from sqlalchemy.orm import Session
 from werkzeug.utils import secure_filename
 
-from app.extensions import db
-from app.logging.logger import get_siem_logger
+from app.logging.logger import SiemLogger
 from app.models import UploadedFile, User
 
 
@@ -23,17 +22,20 @@ def is_allowed_extension(filename: str, allowed_extensions: set[str]) -> bool:
 
 
 def save_uploaded_file(
-    file_storage: FileStorage | None,
+    db: Session,
+    *,
+    raw_filename: str | None,
+    content_type: str | None,
+    data: bytes,
     user: User,
     upload_folder: str | Path,
     allowed_extensions: set[str],
     max_bytes: int,
     description: str = "",
+    logger: SiemLogger,
 ) -> tuple[UploadedFile | None, str | None]:
     """Validate and safely store an uploaded file, logging outcome and metadata."""
-    logger = get_siem_logger()
-
-    if file_storage is None or not file_storage.filename:
+    if not raw_filename:
         logger.log_event(
             "security",
             "INVALID_INPUT",
@@ -43,7 +45,6 @@ def save_uploaded_file(
         )
         return None, "Please select a file to upload."
 
-    raw_filename = file_storage.filename
     if ".." in raw_filename or "/" in raw_filename or "\\" in raw_filename:
         logger.log_event(
             "security",
@@ -84,7 +85,6 @@ def save_uploaded_file(
         )
         return None, f"File type not allowed. Approved types: {', '.join(sorted(allowed_extensions))}."
 
-    data = file_storage.read()
     size_bytes = len(data)
     if size_bytes == 0:
         logger.log_event(
@@ -123,14 +123,15 @@ def save_uploaded_file(
     record = UploadedFile(
         original_filename=safe_name,
         stored_filename=stored_name,
-        content_type=(file_storage.mimetype or "application/octet-stream")[:120],
+        content_type=(content_type or "application/octet-stream")[:120],
         size_bytes=size_bytes,
         sha256_hash=sha256_hash,
         description=(description or "").strip()[:255] or None,
         uploaded_by_id=user.id,
     )
-    db.session.add(record)
-    db.session.commit()
+    db.add(record)
+    db.commit()
+    db.refresh(record)
 
     logger.log_event(
         "file_operations",
@@ -151,10 +152,14 @@ def save_uploaded_file(
 
 
 def delete_uploaded_file(
-    record: UploadedFile, actor: User, upload_folder: str | Path
+    db: Session,
+    record: UploadedFile,
+    actor: User,
+    upload_folder: str | Path,
+    *,
+    logger: SiemLogger,
 ) -> bool:
     """Safely delete file from disk and database, logging outcome."""
-    logger = get_siem_logger()
     upload_dir = Path(upload_folder).resolve()
     target_path = (upload_dir / record.stored_filename).resolve()
 
@@ -175,8 +180,8 @@ def delete_uploaded_file(
         )
         return False
 
-    db.session.delete(record)
-    db.session.commit()
+    db.delete(record)
+    db.commit()
 
     logger.log_event(
         "file_operations",

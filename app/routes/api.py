@@ -2,110 +2,111 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, current_app, jsonify, request
-from flask_login import current_user, login_required
-from sqlalchemy import text
+from typing import Union
 
-from app.extensions import db
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.database import get_db
 from app.logging.logger import get_siem_logger
-from app.routes import admin_required
+from app.models import User
+from app.security import require_admin, verify_csrf
 from app.services.stats_service import get_dashboard_stats
 
-api_bp = Blueprint("api", __name__, url_prefix="/api")
+router = APIRouter(prefix="/api", tags=["API"])
 
 
-@api_bp.route("/health")
-def health():
+class GeneratorStartRequest(BaseModel):
+    category: str = Field(default="all")
+    mode: str = Field(default="mixed")
+    rate: float = Field(default=10.0, gt=0, le=500)
+    duration: float | None = Field(default=30.0, gt=0, le=3600)
+    count: int | None = Field(default=None, gt=0, le=50000)
+    suspicious_ratio: float = Field(default=0.25, ge=0.0, le=1.0)
+    source_ips: Union[list[str], str, None] = None
+    usernames: Union[list[str], str, None] = None
+    severity: str = ""
+
+
+@router.get("/health", name="api.health")
+def health(request: Request, db: Session = Depends(get_db)):
     """Health probe verifying database connectivity."""
     try:
-        db.session.execute(text("SELECT 1"))
-        return jsonify({"status": "healthy", "database": "connected"}), 200
+        db.execute(text("SELECT 1"))
+        return JSONResponse({"status": "healthy", "database": "connected"}, status_code=200)
     except Exception as exc:
-        get_siem_logger().log_event(
+        get_siem_logger(request).log_event(
             "database",
             "DB_CONNECTION_FAILURE",
             f"Health check database failure: {type(exc).__name__}",
             severity="CRITICAL",
             status_code=503,
         )
-        return jsonify({"status": "unhealthy", "database": "disconnected"}), 503
+        return JSONResponse({"status": "unhealthy", "database": "disconnected"}, status_code=503)
 
 
-@api_bp.route("/dashboard/metrics")
-@login_required
-@admin_required
-def dashboard_metrics():
-    stats = get_dashboard_stats(current_app.config["LOG_DIR"])
-    return jsonify(stats), 200
+@router.get("/dashboard/metrics", name="api.dashboard_metrics")
+def dashboard_metrics(
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    settings = request.app.state.settings
+    return get_dashboard_stats(db, settings.LOG_DIR)
 
 
-@api_bp.route("/generator/status")
-@login_required
-@admin_required
-def generator_status():
-    manager = current_app.extensions.get("log_generator_manager")
+@router.get("/generator/status", name="api.generator_status")
+def generator_status(request: Request, admin: User = Depends(require_admin)):
+    manager = getattr(request.app.state, "log_generator_manager", None)
     if manager is None:
-        return jsonify({"running": False, "error": "Generator manager unavailable"}), 500
-    return jsonify(manager.status()), 200
+        raise HTTPException(status_code=500, detail="Generator manager unavailable")
+    return manager.status()
 
 
-@api_bp.route("/generator/start", methods=["POST"])
-@login_required
-@admin_required
-def generator_start():
-    manager = current_app.extensions.get("log_generator_manager")
+@router.post("/generator/start", name="api.generator_start", dependencies=[Depends(verify_csrf)])
+def generator_start(
+    request: Request,
+    payload: GeneratorStartRequest,
+    admin: User = Depends(require_admin),
+):
+    manager = getattr(request.app.state, "log_generator_manager", None)
     if manager is None:
-        return jsonify({"error": "Generator manager unavailable"}), 500
+        raise HTTPException(status_code=500, detail="Generator manager unavailable")
 
-    payload = request.get_json(silent=True) or {}
-    category = str(payload.get("category", "all")).strip().lower()
-    mode = str(payload.get("mode", "mixed")).strip().lower()
-
-    try:
-        rate = float(payload.get("rate", 10))
-        duration = float(payload.get("duration", 30)) if payload.get("duration") not in (None, "") else None
-        count = int(payload.get("count")) if payload.get("count") not in (None, "") else None
-        suspicious_ratio = float(payload.get("suspicious_ratio", 0.25))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Invalid numeric parameter for rate, duration, or count."}), 400
-
-    if rate <= 0 or rate > 500:
-        return jsonify({"error": "Rate must be between 0.1 and 500 events/sec."}), 400
-    if duration is not None and (duration <= 0 or duration > 3600):
-        return jsonify({"error": "Duration must be between 1 and 3600 seconds."}), 400
-    if count is not None and (count <= 0 or count > 50000):
-        return jsonify({"error": "Count must be between 1 and 50000 events."}), 400
-
-    source_ips = payload.get("source_ips") or None
+    source_ips = payload.source_ips or None
     if isinstance(source_ips, str):
-        source_ips = [ip.strip() for ip in source_ips.split(",") if ip.strip()]
-    usernames = payload.get("usernames") or None
+        source_ips = [ip.strip() for ip in source_ips.split(",") if ip.strip()] or None
+    usernames = payload.usernames or None
     if isinstance(usernames, str):
-        usernames = [u.strip() for u in usernames.split(",") if u.strip()]
-    severity_override = str(payload.get("severity", "")).strip().upper() or None
+        usernames = [u.strip() for u in usernames.split(",") if u.strip()] or None
+    severity_override = payload.severity.strip().upper() or None
 
     started, msg = manager.start(
-        category=category,
-        rate=rate,
-        duration=duration,
-        count=count,
-        mode=mode,
-        suspicious_ratio=suspicious_ratio,
+        category=payload.category.strip().lower(),
+        rate=payload.rate,
+        duration=payload.duration,
+        count=payload.count,
+        mode=payload.mode.strip().lower(),
+        suspicious_ratio=payload.suspicious_ratio,
         source_ips=source_ips,
         usernames=usernames,
         severity_override=severity_override,
-        actor=current_user.username,
+        actor=admin.username,
     )
     status_code = 200 if started else 409
-    return jsonify({"started": started, "message": msg, "status": manager.status()}), status_code
+    return JSONResponse(
+        {"started": started, "message": msg, "status": manager.status()},
+        status_code=status_code,
+    )
 
 
-@api_bp.route("/generator/stop", methods=["POST"])
-@login_required
-@admin_required
-def generator_stop():
-    manager = current_app.extensions.get("log_generator_manager")
+@router.post("/generator/stop", name="api.generator_stop", dependencies=[Depends(verify_csrf)])
+def generator_stop(request: Request, admin: User = Depends(require_admin)):
+    manager = getattr(request.app.state, "log_generator_manager", None)
     if manager is None:
-        return jsonify({"error": "Generator manager unavailable"}), 500
-    stopped = manager.stop(actor=current_user.username)
-    return jsonify({"stopped": stopped, "status": manager.status()}), 200
+        raise HTTPException(status_code=500, detail="Generator manager unavailable")
+    stopped = manager.stop(actor=admin.username)
+    return {"stopped": stopped, "status": manager.status()}

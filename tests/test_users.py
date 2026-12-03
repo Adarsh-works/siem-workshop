@@ -20,7 +20,6 @@ def test_non_admin_cannot_access_user_management(client, normal_user, read_logs)
 def test_admin_user_crud_and_logging(app, client, admin_user, read_logs):
     login_client(client, "secadmin", "AdminPass#2026")
 
-    # Create
     create_resp = client.post(
         "/users/create",
         data={
@@ -33,22 +32,20 @@ def test_admin_user_crud_and_logging(app, client, admin_user, read_logs):
         },
         follow_redirects=False,
     )
-    assert create_resp.status_code == 302
+    assert create_resp.status_code == 303
 
-    with app.app_context():
-        created = User.query.filter_by(username="junior_soc").first()
+    with app.state.session_factory() as db:
+        created = db.query(User).filter(User.username == "junior_soc").first()
         assert created is not None
         uid = created.id
 
-    # View + Search
     list_resp = client.get("/users?q=junior_soc&role=user")
     assert list_resp.status_code == 200
-    assert b"junior_soc" in list_resp.data
+    assert "junior_soc" in list_resp.text
 
     detail_resp = client.get(f"/users/{uid}")
     assert detail_resp.status_code == 200
 
-    # Update
     edit_resp = client.post(
         f"/users/{uid}/edit",
         data={
@@ -59,11 +56,10 @@ def test_admin_user_crud_and_logging(app, client, admin_user, read_logs):
         },
         follow_redirects=False,
     )
-    assert edit_resp.status_code == 302
+    assert edit_resp.status_code == 303
 
-    # Delete
     del_resp = client.post(f"/users/{uid}/delete", follow_redirects=False)
-    assert del_resp.status_code == 302
+    assert del_resp.status_code == 303
 
     app_logs = read_logs("application")
     event_types = {e["event_type"] for e in app_logs}

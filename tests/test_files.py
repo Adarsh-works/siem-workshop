@@ -12,34 +12,28 @@ from tests.conftest import login_client
 def test_file_upload_download_delete_lifecycle(app, client, normal_user, read_logs):
     login_client(client, "analyst1", "AnalystPass#2026")
 
-    # Upload allowed file
     up_resp = client.post(
         "/files/upload",
-        data={
-            "file": (io.BytesIO(b"2026-12-03 sample log line\n"), "sample_audit.log"),
-            "description": "Workshop sample log",
-        },
-        content_type="multipart/form-data",
+        files={"file": ("sample_audit.log", io.BytesIO(b"2026-12-03 sample log line\n"), "text/plain")},
+        data={"description": "Workshop sample log"},
         follow_redirects=True,
     )
     assert up_resp.status_code == 200
-    assert b"sample_audit.log" in up_resp.data
+    assert "sample_audit.log" in up_resp.text
 
-    with app.app_context():
-        rec = UploadedFile.query.filter_by(original_filename="sample_audit.log").first()
+    with app.state.session_factory() as db:
+        rec = db.query(UploadedFile).filter(UploadedFile.original_filename == "sample_audit.log").first()
         assert rec is not None
         file_id = rec.id
-        disk_path = Path(app.config["UPLOAD_FOLDER"]) / rec.stored_filename
+        disk_path = Path(app.state.settings.UPLOAD_FOLDER) / rec.stored_filename
         assert disk_path.exists()
 
-    # Download
     dl_resp = client.get(f"/files/{file_id}/download")
     assert dl_resp.status_code == 200
-    assert b"sample log line" in dl_resp.data
+    assert "sample log line" in dl_resp.text
 
-    # Delete
     del_resp = client.post(f"/files/{file_id}/delete", follow_redirects=False)
-    assert del_resp.status_code == 302
+    assert del_resp.status_code == 303
     assert not disk_path.exists()
 
     file_logs = read_logs("file_operations")
@@ -52,15 +46,12 @@ def test_disallowed_extension_and_traversal_logged(client, normal_user, read_log
 
     bad_resp = client.post(
         "/files/upload",
-        data={
-            "file": (io.BytesIO(b"MZ_BINARY"), "../../evil.exe"),
-            "description": "Blocked file",
-        },
-        content_type="multipart/form-data",
+        files={"file": ("../../evil.exe", io.BytesIO(b"MZ_BINARY"), "application/octet-stream")},
+        data={"description": "Blocked file"},
         follow_redirects=True,
     )
     assert bad_resp.status_code == 200
-    assert b"File type not allowed" in bad_resp.data
+    assert "File type not allowed" in bad_resp.text
 
     sec_logs = read_logs("security")
     file_logs = read_logs("file_operations")

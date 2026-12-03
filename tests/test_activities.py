@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 
-from app.extensions import db
 from app.models import ActivityRecord, User
 from tests.conftest import login_client
 
@@ -12,7 +11,6 @@ from tests.conftest import login_client
 def test_activity_crud_search_and_export(app, client, normal_user, read_logs):
     login_client(client, "analyst1", "AnalystPass#2026")
 
-    # Create
     resp = client.post(
         "/activities/create",
         data={
@@ -24,19 +22,17 @@ def test_activity_crud_search_and_export(app, client, normal_user, read_logs):
         },
         follow_redirects=False,
     )
-    assert resp.status_code == 302
+    assert resp.status_code == 303
 
-    with app.app_context():
-        rec = ActivityRecord.query.filter_by(title="Firewall Alert Review").first()
+    with app.state.session_factory() as db:
+        rec = db.query(ActivityRecord).filter(ActivityRecord.title == "Firewall Alert Review").first()
         assert rec is not None
         rec_id = rec.id
 
-    # Search
     search_resp = client.get("/activities?q=Firewall&severity=HIGH")
     assert search_resp.status_code == 200
-    assert b"Firewall Alert Review" in search_resp.data
+    assert "Firewall Alert Review" in search_resp.text
 
-    # Update
     upd_resp = client.post(
         f"/activities/{rec_id}/edit",
         data={
@@ -48,22 +44,20 @@ def test_activity_crud_search_and_export(app, client, normal_user, read_logs):
         },
         follow_redirects=False,
     )
-    assert upd_resp.status_code == 302
+    assert upd_resp.status_code == 303
 
-    # Export CSV & JSON
     csv_resp = client.get("/activities/export?format=csv")
     assert csv_resp.status_code == 200
-    assert b"Firewall Alert Resolved" in csv_resp.data
+    assert "Firewall Alert Resolved" in csv_resp.text
 
     json_resp = client.get("/activities/export?format=json")
     assert json_resp.status_code == 200
-    exported = json.loads(json_resp.data.decode("utf-8"))
+    exported = json.loads(json_resp.text)
     assert len(exported) == 1
     assert exported[0]["title"] == "Firewall Alert Resolved"
 
-    # Delete
     del_resp = client.post(f"/activities/{rec_id}/delete", follow_redirects=False)
-    assert del_resp.status_code == 302
+    assert del_resp.status_code == 303
 
     app_logs = read_logs("application")
     types = {e["event_type"] for e in app_logs}
@@ -71,8 +65,8 @@ def test_activity_crud_search_and_export(app, client, normal_user, read_logs):
 
 
 def test_user_cannot_modify_other_users_record(app, client, normal_user, admin_user, read_logs):
-    with app.app_context():
-        admin = db.session.get(User, admin_user)
+    with app.state.session_factory() as db:
+        admin = db.get(User, admin_user)
         rec = ActivityRecord(
             title="Admin Confidential Task",
             category="audit",
@@ -81,12 +75,12 @@ def test_user_cannot_modify_other_users_record(app, client, normal_user, admin_u
             description="Admin only",
             owner_id=admin.id,
         )
-        db.session.add(rec)
-        db.session.commit()
+        db.add(rec)
+        db.commit()
         rec_id = rec.id
 
     login_client(client, "analyst1", "AnalystPass#2026")
-    resp = client.post(f"/activities/{rec_id}/delete")
+    resp = client.post(f"/activities/{rec_id}/delete", follow_redirects=False)
     assert resp.status_code == 403
 
     sec_logs = read_logs("security")

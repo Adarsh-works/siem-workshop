@@ -1,4 +1,4 @@
-"""Flask request/error hooks and SQLAlchemy engine hooks for real event logging."""
+"""FastAPI middleware, exception handlers, and SQLAlchemy engine telemetry hooks."""
 
 from __future__ import annotations
 
@@ -7,13 +7,20 @@ import time
 import uuid
 from typing import Any
 
-from flask import Flask, g, render_template, request
-from flask_wtf.csrf import CSRFError
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from slowapi.errors import RateLimitExceeded
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
-from werkzeug.exceptions import HTTPException
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.logging.logger import get_client_ip, get_siem_logger
+from app.config import Config
+from app.logging.logger import (
+    SiemLogger,
+    get_client_ip,
+    reset_request_log_context,
+    set_request_log_context,
+)
 
 # Patterns monitored on incoming HTTP requests for SUSPICIOUS_ACTIVITY telemetry.
 _SUSPICIOUS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -23,56 +30,68 @@ _SUSPICIOUS_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("COMMAND_INJECTION_PROBE", re.compile(r"(;\s*(cat|ls|whoami|id|uname|curl|wget)\b|\$\(.*\))", re.IGNORECASE)),
 ]
 
-_HTML_PAGE_ENDPOINTS = {
-    "dashboard.index",
-    "auth.login",
-    "auth.register",
-    "auth.profile",
-    "users.index",
-    "users.create_user",
-    "users.edit_user",
-    "activities.index",
-    "activities.create_activity",
-    "activities.edit_activity",
-    "files.index",
-    "security.index",
-}
+_HTML_PAGE_PREFIXES = (
+    "/dashboard",
+    "/login",
+    "/register",
+    "/profile",
+    "/users",
+    "/activities",
+    "/files",
+    "/security",
+)
 
 
-def _inspect_suspicious_request() -> None:
-    """Inspect non-secret request parameters for suspicious attack patterns."""
-    if request.path.startswith("/static/"):
+def inspect_suspicious_fields(logger: SiemLogger, fields: dict[str, Any]) -> None:
+    """Inspect non-secret submitted form/query values for attack signatures."""
+    for key, raw_val in fields.items():
+        lower_key = str(key).lower()
+        if "password" in lower_key or "secret" in lower_key or "csrf" in lower_key:
+            continue
+        val = str(raw_val)
+        for indicator, pattern in _SUSPICIOUS_PATTERNS:
+            if pattern.search(val):
+                logger.log_event(
+                    "security",
+                    "SUSPICIOUS_ACTIVITY",
+                    f"Suspicious pattern ({indicator}) detected in field '{key}'",
+                    severity="WARNING",
+                    status_code=None,
+                    details={
+                        "indicator": indicator,
+                        "location": f"field:{key}",
+                        "sample": val[:120],
+                    },
+                )
+                return
+
+
+def _inspect_request_metadata(request: Request, logger: SiemLogger) -> None:
+    """Inspect URL query string, path, and User-Agent without consuming request body."""
+    if request.url.path.startswith("/static/"):
         return
 
-    candidates: list[tuple[str, str]] = []
-    if request.query_string:
-        candidates.append(("query_string", request.query_string.decode("utf-8", errors="ignore")))
-
-    for key, val in request.args.items():
-        candidates.append((f"arg:{key}", str(val)))
-
-    if request.form:
-        for key, val in request.form.items():
-            lower_key = key.lower()
-            if "password" in lower_key or "secret" in lower_key or "csrf" in lower_key:
-                continue
-            candidates.append((f"form:{key}", str(val)))
-
-    ua = request.headers.get("User-Agent", "")
+    ua = request.headers.get("user-agent", "")
     if any(tool in ua.lower() for tool in ("sqlmap", "nikto", "nessus", "nuclei", "hydra", "gobuster")):
-        get_siem_logger().log_event(
+        logger.log_event(
             "security",
             "SUSPICIOUS_ACTIVITY",
-            f"Scanner-like User-Agent observed on {request.path}",
+            f"Scanner-like User-Agent observed on {request.url.path}",
             severity="WARNING",
             status_code=None,
             details={"indicator": "SCANNER_USER_AGENT", "user_agent": ua[:120]},
         )
 
+    candidates: list[tuple[str, str]] = []
+    if request.url.query:
+        candidates.append(("query_string", request.url.query))
+    for k, v in request.query_params.items():
+        candidates.append((f"arg:{k}", str(v)))
+
     for location, raw_val in candidates:
         for indicator, pattern in _SUSPICIOUS_PATTERNS:
             if pattern.search(raw_val):
-                get_siem_logger().log_event(
+                logger.log_event(
                     "security",
                     "SUSPICIOUS_ACTIVITY",
                     f"Suspicious pattern ({indicator}) detected in {location}",
@@ -87,164 +106,197 @@ def _inspect_suspicious_request() -> None:
                 return
 
 
-def register_flask_hooks(app: Flask) -> None:
-    """Attach before/after request hooks and security/HTTP error handlers."""
+def register_fastapi_hooks(app: FastAPI, logger: SiemLogger) -> None:
+    """Attach HTTP logging middleware and security/HTTP error handlers."""
 
-    @app.before_request
-    def _before_request() -> None:
-        g.request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
-        g.request_start_time = time.perf_counter()
-        g._access_denied_logged = False
+    @app.middleware("http")
+    async def siem_request_middleware(request: Request, call_next):
+        req_id = request.headers.get("x-request-id") or uuid.uuid4().hex
+        start_time = time.perf_counter()
+        request.state.request_id = req_id
+        request.state.access_denied_logged = False
+
+        token = set_request_log_context(
+            request_id=req_id,
+            username=None,
+            source_ip=get_client_ip(request),
+            http_method=request.method.upper(),
+            endpoint=request.url.path,
+        )
+
         try:
-            _inspect_suspicious_request()
-        except Exception:
-            pass
+            if not request.url.path.startswith("/static/"):
+                _inspect_request_metadata(request, logger)
 
-    @app.after_request
-    def _after_request(response):
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        req_id = getattr(g, "request_id", None)
-        if req_id:
-            response.headers["X-Request-ID"] = req_id
-
-        if request.path.startswith("/static/"):
-            return response
-
-        elapsed_ms = None
-        if hasattr(g, "request_start_time"):
-            elapsed_ms = round((time.perf_counter() - g.request_start_time) * 1000.0, 2)
-
-        logger = get_siem_logger()
-        method = request.method.upper()
-        status = response.status_code
-
-        # Error handlers emit specific HTTP_403/HTTP_404/HTTP_500 events; avoid duplicates.
-        if status not in (403, 404, 500):
-            event_type = f"HTTP_{method}" if method in ("GET", "POST", "PUT", "PATCH", "DELETE") else "HTTP_REQUEST"
-            severity = "WARNING" if status >= 400 else "INFO"
+            response = await call_next(request)
+        except Exception as exc:
             logger.log_event(
                 "web",
-                event_type,
-                f"{method} {request.path} -> {status}",
-                severity=severity,
-                status_code=status,
-                details={"duration_ms": elapsed_ms, "user_agent": request.headers.get("User-Agent", "")[:120]},
+                "HTTP_500",
+                f"HTTP 500 Internal Server Error on {request.method} {request.url.path}",
+                severity="ERROR",
+                status_code=500,
+                details={"error_type": type(exc).__name__},
             )
-
-        if (
-            method == "GET"
-            and status == 200
-            and request.endpoint in _HTML_PAGE_ENDPOINTS
-        ):
             logger.log_event(
                 "application",
-                "PAGE_ACCESS",
-                f"Page accessed: {request.path}",
-                severity="INFO",
-                status_code=status,
-                details={"endpoint_name": request.endpoint, "duration_ms": elapsed_ms},
+                "APPLICATION_ERROR",
+                f"Unhandled application exception on {request.url.path}: {type(exc).__name__}",
+                severity="ERROR",
+                status_code=500,
+                details={"error_type": type(exc).__name__},
             )
+            reset_request_log_context(token)
+            if request.url.path.startswith("/api/"):
+                return JSONResponse({"error": "Internal server error", "status": 500}, status_code=500)
+            return app.state.templates.TemplateResponse(
+                request, "errors/500.html", {"current_user": None}, status_code=500
+            )
+
+        try:
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            response.headers["X-Request-ID"] = req_id
+
+            path = request.url.path
+            if not path.startswith("/static/"):
+                elapsed_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+                method = request.method.upper()
+                status = response.status_code
+
+                if status not in (403, 404, 429, 500):
+                    event_type = (
+                        f"HTTP_{method}"
+                        if method in ("GET", "POST", "PUT", "PATCH", "DELETE")
+                        else "HTTP_REQUEST"
+                    )
+                    severity = "WARNING" if status >= 400 else "INFO"
+                    logger.log_event(
+                        "web",
+                        event_type,
+                        f"{method} {path} -> {status}",
+                        severity=severity,
+                        status_code=status,
+                        details={
+                            "duration_ms": elapsed_ms,
+                            "user_agent": request.headers.get("user-agent", "")[:120],
+                        },
+                    )
+
+                if (
+                    method == "GET"
+                    and status == 200
+                    and any(path == p or path.startswith(p + "/") for p in _HTML_PAGE_PREFIXES)
+                ):
+                    logger.log_event(
+                        "application",
+                        "PAGE_ACCESS",
+                        f"Page accessed: {path}",
+                        severity="INFO",
+                        status_code=status,
+                        details={"duration_ms": elapsed_ms},
+                    )
+        finally:
+            reset_request_log_context(token)
 
         return response
 
-    @app.errorhandler(403)
-    def _handle_403(error: HTTPException):
-        logger = get_siem_logger()
-        logger.log_event(
-            "web",
-            "HTTP_403",
-            f"HTTP 403 Forbidden on {request.method} {request.path}",
-            severity="WARNING",
-            status_code=403,
-        )
-        if not getattr(g, "_access_denied_logged", False):
-            g._access_denied_logged = True
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        status = exc.status_code
+        current_user = getattr(request.state, "current_user", None)
+        templates = app.state.templates
+
+        if status == 403:
             logger.log_event(
-                "security",
-                "ACCESS_DENIED",
-                f"Access denied to {request.path}",
+                "web",
+                "HTTP_403",
+                f"HTTP 403 Forbidden on {request.method} {request.url.path}",
                 severity="WARNING",
                 status_code=403,
-                details={"reason": getattr(error, "description", "Forbidden")},
             )
-        if request.path.startswith("/api/"):
-            return {"error": "Access denied", "status": 403}, 403
-        return render_template("errors/403.html"), 403
+            if not getattr(request.state, "access_denied_logged", False):
+                request.state.access_denied_logged = True
+                logger.log_event(
+                    "security",
+                    "ACCESS_DENIED",
+                    f"Access denied to {request.url.path}",
+                    severity="WARNING",
+                    status_code=403,
+                    details={"reason": str(exc.detail)},
+                )
+            if request.url.path.startswith("/api/"):
+                return JSONResponse({"error": "Access denied", "status": 403}, status_code=403)
+            return templates.TemplateResponse(
+                request,
+                "errors/403.html",
+                {"current_user": current_user, "reason": str(exc.detail) if exc.detail != "Forbidden" else None},
+                status_code=403,
+            )
 
-    @app.errorhandler(404)
-    def _handle_404(error: HTTPException):
-        get_siem_logger().log_event(
-            "web",
-            "HTTP_404",
-            f"HTTP 404 Not Found on {request.method} {request.path}",
-            severity="WARNING",
-            status_code=404,
+        if status == 404:
+            logger.log_event(
+                "web",
+                "HTTP_404",
+                f"HTTP 404 Not Found on {request.method} {request.url.path}",
+                severity="WARNING",
+                status_code=404,
+            )
+            if request.url.path.startswith("/api/"):
+                return JSONResponse({"error": "Not found", "status": 404}, status_code=404)
+            return templates.TemplateResponse(
+                request, "errors/404.html", {"current_user": current_user}, status_code=404
+            )
+
+        if status == 400 and "CSRF" in str(exc.detail):
+            if request.url.path.startswith("/api/"):
+                return JSONResponse({"error": str(exc.detail), "status": 400}, status_code=400)
+            return templates.TemplateResponse(
+                request,
+                "errors/403.html",
+                {"current_user": current_user, "reason": str(exc.detail)},
+                status_code=400,
+            )
+
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": str(exc.detail), "status": status}, status_code=status)
+        return templates.TemplateResponse(
+            request,
+            "errors/500.html" if status >= 500 else "errors/403.html",
+            {"current_user": current_user, "reason": str(exc.detail)},
+            status_code=status,
         )
-        if request.path.startswith("/api/"):
-            return {"error": "Not found", "status": 404}, 404
-        return render_template("errors/404.html"), 404
 
-    @app.errorhandler(429)
-    def _handle_429(error: HTTPException):
-        logger = get_siem_logger()
+    @app.exception_handler(RateLimitExceeded)
+    def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+        current_user = getattr(request.state, "current_user", None)
         logger.log_event(
             "security",
             "RATE_LIMIT_TRIGGERED",
-            f"Rate limit exceeded on {request.method} {request.path} from {get_client_ip()}",
+            f"Rate limit exceeded on {request.method} {request.url.path} from {get_client_ip(request)}",
             severity="WARNING",
+            http_method=request.method.upper(),
+            endpoint=request.url.path,
+            source_ip=get_client_ip(request),
             status_code=429,
-            details={"limit": str(getattr(error, "description", "rate limit exceeded"))},
+            details={"limit": str(getattr(exc, "detail", "rate limit exceeded"))},
         )
         logger.log_event(
             "web",
             "HTTP_429",
-            f"HTTP 429 Too Many Requests on {request.method} {request.path}",
+            f"HTTP 429 Too Many Requests on {request.method} {request.url.path}",
             severity="WARNING",
+            http_method=request.method.upper(),
+            endpoint=request.url.path,
+            source_ip=get_client_ip(request),
             status_code=429,
         )
-        if request.path.startswith("/api/"):
-            return {"error": "Rate limit exceeded", "status": 429}, 429
-        return render_template("errors/429.html"), 429
-
-    @app.errorhandler(CSRFError)
-    def _handle_csrf_error(error: CSRFError):
-        logger = get_siem_logger()
-        logger.log_event(
-            "security",
-            "ACCESS_DENIED",
-            f"CSRF validation failed on {request.method} {request.path}",
-            severity="WARNING",
-            status_code=400,
-            details={"reason": error.description},
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": "Rate limit exceeded", "status": 429}, status_code=429)
+        return app.state.templates.TemplateResponse(
+            request, "errors/429.html", {"current_user": current_user}, status_code=429
         )
-        if request.path.startswith("/api/"):
-            return {"error": "CSRF token missing or invalid", "status": 400}, 400
-        return render_template("errors/403.html", reason="CSRF validation failed. Please refresh and try again."), 400
-
-    @app.errorhandler(500)
-    def _handle_500(error: Exception):
-        logger = get_siem_logger()
-        logger.log_event(
-            "web",
-            "HTTP_500",
-            f"HTTP 500 Internal Server Error on {request.method} {request.path}",
-            severity="ERROR",
-            status_code=500,
-            details={"error_type": type(error).__name__},
-        )
-        logger.log_event(
-            "application",
-            "APPLICATION_ERROR",
-            f"Unhandled application exception on {request.path}: {type(error).__name__}",
-            severity="ERROR",
-            status_code=500,
-            details={"error_type": type(error).__name__},
-        )
-        if request.path.startswith("/api/"):
-            return {"error": "Internal server error", "status": 500}, 500
-        return render_template("errors/500.html"), 500
 
 
 def _summarize_sql(statement: str) -> tuple[str, str]:
@@ -254,20 +306,17 @@ def _summarize_sql(statement: str) -> tuple[str, str]:
     return verb, compact[:180]
 
 
-def attach_sqlalchemy_hooks(engine: Engine, app: Flask) -> None:
+def attach_sqlalchemy_hooks(engine: Engine, settings: type[Config] | Config, logger: SiemLogger) -> None:
     """Attach real SQLAlchemy telemetry hooks once per engine instance."""
     if getattr(engine, "_siem_hooks_attached", False):
         return
     setattr(engine, "_siem_hooks_attached", True)
 
-    slow_ms = float(app.config.get("DB_SLOW_QUERY_THRESHOLD_MS", 100.0))
-
-    def _logger():
-        return app.extensions.get("siem_logger") or get_siem_logger()
+    slow_ms = float(getattr(settings, "DB_SLOW_QUERY_THRESHOLD_MS", 100.0))
 
     @event.listens_for(engine, "connect")
     def _on_connect(dbapi_connection: Any, connection_record: Any) -> None:
-        _logger().log_event(
+        logger.log_event(
             "database",
             "DB_CONNECTION_SUCCESS",
             f"Database connection established ({engine.dialect.name})",
@@ -287,7 +336,7 @@ def attach_sqlalchemy_hooks(engine: Engine, app: Flask) -> None:
         duration_ms = round((time.perf_counter() - starts.pop()) * 1000.0, 2)
         verb, preview = _summarize_sql(statement)
         if duration_ms >= slow_ms:
-            _logger().log_event(
+            logger.log_event(
                 "database",
                 "DB_SLOW_QUERY",
                 f"Slow database query ({duration_ms} ms): {verb}",
@@ -295,7 +344,7 @@ def attach_sqlalchemy_hooks(engine: Engine, app: Flask) -> None:
                 details={"operation": verb, "duration_ms": duration_ms, "statement": preview},
             )
         else:
-            _logger().log_event(
+            logger.log_event(
                 "database",
                 "DB_QUERY_EXECUTED",
                 f"Executed {verb} query in {duration_ms} ms",
@@ -323,7 +372,7 @@ def attach_sqlalchemy_hooks(engine: Engine, app: Flask) -> None:
 
         verb, preview = _summarize_sql(exception_context.statement or "")
         if is_conn_or_auth:
-            _logger().log_event(
+            logger.log_event(
                 "database",
                 "DB_CONNECTION_FAILURE",
                 f"Database connection/authentication failure: {type(exc).__name__}",
@@ -331,7 +380,7 @@ def attach_sqlalchemy_hooks(engine: Engine, app: Flask) -> None:
                 details={"error_type": type(exc).__name__, "dialect": engine.dialect.name},
             )
         else:
-            _logger().log_event(
+            logger.log_event(
                 "database",
                 "DB_QUERY_ERROR",
                 f"Database query error during {verb}: {type(exc).__name__}",

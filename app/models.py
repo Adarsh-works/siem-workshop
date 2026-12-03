@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from flask_login import UserMixin
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import relationship
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from app.extensions import db
+from app.database import Base
 
 
 def utcnow() -> datetime:
@@ -24,34 +25,34 @@ def ensure_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-class User(UserMixin, db.Model):
+class User(Base):
     """Application user supporting role-based access and lockout tracking."""
 
     __tablename__ = "users"
 
-    id = db.Column(db.Integer, primary_key=True)
-    username = db.Column(db.String(64), unique=True, nullable=False, index=True)
-    email = db.Column(db.String(120), unique=True, nullable=False, index=True)
-    full_name = db.Column(db.String(120), nullable=False)
-    password_hash = db.Column(db.String(256), nullable=False)
-    role = db.Column(db.String(20), nullable=False, default="user", index=True)
-    _is_active = db.Column("is_active", db.Boolean, nullable=False, default=True)
-    failed_login_attempts = db.Column(db.Integer, nullable=False, default=0)
-    locked_until = db.Column(db.DateTime(timezone=True), nullable=True)
-    last_login_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    last_login_ip = db.Column(db.String(64), nullable=True)
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
-    updated_at = db.Column(
-        db.DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    id = Column(Integer, primary_key=True)
+    username = Column(String(64), unique=True, nullable=False, index=True)
+    email = Column(String(120), unique=True, nullable=False, index=True)
+    full_name = Column(String(120), nullable=False)
+    password_hash = Column(String(256), nullable=False)
+    role = Column(String(20), nullable=False, default="user", index=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    failed_login_attempts = Column(Integer, nullable=False, default=0)
+    locked_until = Column(DateTime(timezone=True), nullable=True)
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+    last_login_ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
-    activities = db.relationship(
+    activities = relationship(
         "ActivityRecord",
         back_populates="owner",
         cascade="all, delete-orphan",
         lazy="dynamic",
     )
-    files = db.relationship(
+    files = relationship(
         "UploadedFile",
         back_populates="uploader",
         cascade="all, delete-orphan",
@@ -59,12 +60,8 @@ class User(UserMixin, db.Model):
     )
 
     @property
-    def is_active(self) -> bool:
-        return bool(self._is_active)
-
-    @is_active.setter
-    def is_active(self, value: bool) -> None:
-        self._is_active = bool(value)
+    def is_authenticated(self) -> bool:
+        return True
 
     @property
     def is_admin(self) -> bool:
@@ -103,7 +100,7 @@ class User(UserMixin, db.Model):
         return f"<User id={self.id} username={self.username!r} role={self.role!r}>"
 
 
-class ActivityRecord(db.Model):
+class ActivityRecord(Base):
     """Operational activity/case record managed by users and admins."""
 
     __tablename__ = "activity_records"
@@ -112,22 +109,22 @@ class ActivityRecord(db.Model):
     VALID_STATUSES = ("open", "in_progress", "resolved", "closed")
     VALID_SEVERITIES = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 
-    id = db.Column(db.Integer, primary_key=True)
-    title = db.Column(db.String(160), nullable=False)
-    category = db.Column(db.String(40), nullable=False, default="audit", index=True)
-    status = db.Column(db.String(30), nullable=False, default="open", index=True)
-    severity = db.Column(db.String(20), nullable=False, default="LOW", index=True)
-    description = db.Column(db.Text, nullable=False)
-    source_ip = db.Column(db.String(64), nullable=True)
-    owner_id = db.Column(
-        db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    id = Column(Integer, primary_key=True)
+    title = Column(String(160), nullable=False)
+    category = Column(String(40), nullable=False, default="audit", index=True)
+    status = Column(String(30), nullable=False, default="open", index=True)
+    severity = Column(String(20), nullable=False, default="LOW", index=True)
+    description = Column(Text, nullable=False)
+    source_ip = Column(String(64), nullable=True)
+    owner_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
-    updated_at = db.Column(
-        db.DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
-    owner = db.relationship("User", back_populates="activities")
+    owner = relationship("User", back_populates="activities")
 
     def to_dict(self) -> dict:
         return {
@@ -145,24 +142,24 @@ class ActivityRecord(db.Model):
         }
 
 
-class UploadedFile(db.Model):
+class UploadedFile(Base):
     """Metadata for safely uploaded lab artifacts."""
 
     __tablename__ = "uploaded_files"
 
-    id = db.Column(db.Integer, primary_key=True)
-    original_filename = db.Column(db.String(255), nullable=False)
-    stored_filename = db.Column(db.String(255), unique=True, nullable=False)
-    content_type = db.Column(db.String(120), nullable=False, default="application/octet-stream")
-    size_bytes = db.Column(db.Integer, nullable=False)
-    sha256_hash = db.Column(db.String(64), nullable=False)
-    description = db.Column(db.String(255), nullable=True)
-    uploaded_by_id = db.Column(
-        db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    id = Column(Integer, primary_key=True)
+    original_filename = Column(String(255), nullable=False)
+    stored_filename = Column(String(255), unique=True, nullable=False)
+    content_type = Column(String(120), nullable=False, default="application/octet-stream")
+    size_bytes = Column(Integer, nullable=False)
+    sha256_hash = Column(String(64), nullable=False)
+    description = Column(String(255), nullable=True)
+    uploaded_by_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
 
-    uploader = db.relationship("User", back_populates="files")
+    uploader = relationship("User", back_populates="files")
 
     def to_dict(self) -> dict:
         return {

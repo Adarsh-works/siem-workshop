@@ -7,6 +7,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.logging.logger import CATEGORY_FILES
 from app.models import ActivityRecord, UploadedFile, User
 
@@ -47,15 +49,14 @@ def count_jsonl_lines(filepath: Path) -> int:
         return 0
 
 
-def get_dashboard_stats(log_dir: str | Path) -> dict[str, Any]:
+def get_dashboard_stats(db: Session, log_dir: str | Path) -> dict[str, Any]:
     """Compute real database metrics and structured JSONL log statistics."""
     log_path = Path(log_dir)
 
-    # Real database metrics
-    total_users = User.query.count()
-    active_users = User.query.filter_by(_is_active=True).count()
-    total_records = ActivityRecord.query.count()
-    total_files = UploadedFile.query.count()
+    total_users = db.query(User).count()
+    active_users = db.query(User).filter(User.is_active.is_(True)).count()
+    total_records = db.query(ActivityRecord).count()
+    total_files = db.query(UploadedFile).count()
 
     category_counts: dict[str, int] = {}
     severity_counter: Counter[str] = Counter()
@@ -79,7 +80,6 @@ def get_dashboard_stats(log_dir: str | Path) -> dict[str, Any]:
 
     timeline_counter: Counter[str] = Counter()
     for cat, items in buckets.items():
-        # Use exact line count when capped, else parsed count
         total_lines = count_jsonl_lines(log_path / CATEGORY_FILES[cat])
         category_counts[cat] = max(total_lines, len(items))
         for ev in items:
@@ -103,7 +103,6 @@ def get_dashboard_stats(log_dir: str | Path) -> dict[str, Any]:
     db_operations = category_counts["database"]
     total_app_events = sum(category_counts.values())
 
-    # Recent security events: security.jsonl + failed auth + lockouts + HTTP 403/500 + DB failures
     combined_security: list[dict[str, Any]] = []
     combined_security.extend(security_events[-100:])
     combined_security.extend(
@@ -114,7 +113,6 @@ def get_dashboard_stats(log_dir: str | Path) -> dict[str, Any]:
     )
     combined_security.sort(key=lambda x: str(x.get("timestamp", "")), reverse=True)
 
-    # Recent user activities: app + auth + file_operations
     combined_activities: list[dict[str, Any]] = []
     combined_activities.extend(app_events[-100:])
     combined_activities.extend(auth_events[-100:])
@@ -205,7 +203,6 @@ def get_security_monitoring_events(
         ]
     )
 
-    # Summary counters before filters
     summary = {
         "failed_auth": sum(1 for e in collected if e.get("event_type") == "LOGIN_FAILED"),
         "successful_auth": sum(1 for e in collected if e.get("event_type") == "LOGIN_SUCCESS"),

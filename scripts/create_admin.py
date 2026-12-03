@@ -11,8 +11,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import create_app
-from app.extensions import db
-from app.logging.logger import get_siem_logger
 from app.models import User
 
 
@@ -30,16 +28,18 @@ def main() -> int:
         return 1
 
     app = create_app()
-    with app.app_context():
-        existing = User.query.filter_by(username=args.username).first()
+    logger = app.state.siem_logger
+    db = app.state.session_factory()
+    try:
+        existing = db.query(User).filter(User.username == args.username).first()
         if existing:
             existing.role = "admin"
             existing.is_active = True
             existing.failed_login_attempts = 0
             existing.locked_until = None
             existing.set_password(password)
-            db.session.commit()
-            get_siem_logger().log_event(
+            db.commit()
+            logger.log_event(
                 "application",
                 "USER_UPDATED",
                 f"CLI script updated/promoted admin '{existing.username}'",
@@ -58,10 +58,10 @@ def main() -> int:
             is_active=True,
         )
         user.set_password(password)
-        db.session.add(user)
-        db.session.commit()
+        db.add(user)
+        db.commit()
 
-        get_siem_logger().log_event(
+        logger.log_event(
             "application",
             "USER_CREATED",
             f"CLI script created admin user '{user.username}'",
@@ -70,6 +70,9 @@ def main() -> int:
             details={"target_user": user.username, "role": "admin"},
         )
         print(f"Created admin user '{user.username}' ({user.email}).")
+    finally:
+        db.close()
+        logger.close()
     return 0
 
 

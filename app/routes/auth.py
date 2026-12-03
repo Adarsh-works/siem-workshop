@@ -4,96 +4,132 @@ from __future__ import annotations
 
 from urllib.parse import urljoin, urlparse
 
-from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
-from flask_login import current_user, login_required, login_user, logout_user
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy.orm import Session
 
-from app.extensions import limiter
-from app.logging.logger import get_siem_logger
+from app.database import get_db
+from app.logging.hooks import inspect_suspicious_fields
+from app.logging.logger import get_client_ip, get_siem_logger
+from app.models import User
+from app.security import flash, get_optional_user, require_user, verify_csrf
 from app.services.auth_service import authenticate_user, register_user, update_user_profile
+from app.templating import render_page
 
-auth_bp = Blueprint("auth", __name__)
+router = APIRouter(tags=["Authentication"])
 
 
-def _is_safe_next_url(target: str | None) -> bool:
+def _is_safe_next_url(request: Request, target: str | None) -> bool:
     if not target:
         return False
-    ref_url = urlparse(request.host_url)
-    test_url = urlparse(urljoin(request.host_url, target))
+    base = str(request.base_url)
+    ref_url = urlparse(base)
+    test_url = urlparse(urljoin(base, target))
     return test_url.scheme in ("http", "https") and ref_url.netloc == test_url.netloc
 
 
-@auth_bp.route("/")
-def home():
-    if current_user.is_authenticated:
-        if current_user.is_admin:
-            return redirect(url_for("dashboard.index"))
-        return redirect(url_for("activities.index"))
-    return redirect(url_for("auth.login"))
+@router.get("/", name="auth.home")
+def home(user: User | None = Depends(get_optional_user)):
+    if user is not None:
+        return RedirectResponse(
+            url="/dashboard" if user.is_admin else "/activities", status_code=303
+        )
+    return RedirectResponse(url="/login", status_code=303)
 
 
-@auth_bp.route("/login", methods=["GET", "POST"])
-@limiter.limit(lambda: current_app.config.get("RATELIMIT_LOGIN", "10 per minute"), methods=["POST"])
-def login():
-    if current_user.is_authenticated:
-        return redirect(url_for("auth.home"))
-
-    if request.method == "POST":
-        identifier = request.form.get("username", "")
-        password = request.form.get("password", "")
-        remember = bool(request.form.get("remember"))
-
-        user, error = authenticate_user(identifier, password)
-        if error or user is None:
-            flash(error or "Authentication failed.", "danger")
-            return render_template("auth/login.html", identifier=identifier), 401
-
-        login_user(user, remember=remember)
-        session.permanent = True
-
-        next_url = request.args.get("next") or request.form.get("next")
-        if next_url and _is_safe_next_url(next_url):
-            return redirect(next_url)
-
-        flash(f"Signed in as {user.username}.", "success")
-        if user.is_admin:
-            return redirect(url_for("dashboard.index"))
-        return redirect(url_for("activities.index"))
-
-    return render_template("auth/login.html", identifier="")
+@router.get("/login", name="auth.login")
+def login_page(request: Request, user: User | None = Depends(get_optional_user)):
+    if user is not None:
+        return RedirectResponse(url="/", status_code=303)
+    return render_page(request, "auth/login.html", {"identifier": ""})
 
 
-@auth_bp.route("/register", methods=["GET", "POST"])
-@limiter.limit(lambda: current_app.config.get("RATELIMIT_REGISTER", "5 per minute"), methods=["POST"])
-def register():
-    if current_user.is_authenticated:
-        return redirect(url_for("auth.home"))
+@router.post("/login", name="auth.login", dependencies=[Depends(verify_csrf)])
+def login_submit(
+    request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    remember: bool = Form(False),
+    next_form: str | None = Form(None, alias="next"),
+    next_query: str | None = Query(None, alias="next"),
+    db: Session = Depends(get_db),
+):
+    logger = get_siem_logger(request)
+    settings = request.app.state.settings
+    inspect_suspicious_fields(logger, {"username": username})
 
-    form_data = {"username": "", "email": "", "full_name": ""}
-    if request.method == "POST":
-        username = request.form.get("username", "")
-        email = request.form.get("email", "")
-        full_name = request.form.get("full_name", "")
-        password = request.form.get("password", "")
-        form_data = {"username": username, "email": email, "full_name": full_name}
+    user, error = authenticate_user(
+        db,
+        username,
+        password,
+        client_ip=get_client_ip(request),
+        max_failed_logins=settings.MAX_FAILED_LOGINS,
+        lockout_minutes=settings.LOCKOUT_DURATION_MINUTES,
+        logger=logger,
+    )
+    if error or user is None:
+        flash(request, error or "Authentication failed.", "danger")
+        return render_page(
+            request, "auth/login.html", {"identifier": username}, status_code=401
+        )
 
-        user, error = register_user(username, email, full_name, password)
-        if error or user is None:
-            flash(error or "Registration failed.", "danger")
-            return render_template("auth/register.html", form_data=form_data), 400
+    request.session["user_id"] = user.id
+    request.session["remember"] = bool(remember)
 
-        flash("Account created successfully. You may now sign in.", "success")
-        return redirect(url_for("auth.login"))
+    next_url = next_query or next_form
+    if next_url and _is_safe_next_url(request, next_url):
+        return RedirectResponse(url=next_url, status_code=303)
 
-    return render_template("auth/register.html", form_data=form_data)
+    flash(request, f"Signed in as {user.username}.", "success")
+    return RedirectResponse(
+        url="/dashboard" if user.is_admin else "/activities", status_code=303
+    )
 
 
-@auth_bp.route("/logout", methods=["POST"])
-@login_required
-def logout():
-    username = current_user.username
-    logout_user()
-    session.clear()
-    get_siem_logger().log_event(
+@router.get("/register", name="auth.register")
+def register_page(request: Request, user: User | None = Depends(get_optional_user)):
+    if user is not None:
+        return RedirectResponse(url="/", status_code=303)
+    return render_page(
+        request,
+        "auth/register.html",
+        {"form_data": {"username": "", "email": "", "full_name": ""}},
+    )
+
+
+@router.post("/register", name="auth.register", dependencies=[Depends(verify_csrf)])
+def register_submit(
+    request: Request,
+    username: str = Form(""),
+    email: str = Form(""),
+    full_name: str = Form(""),
+    password: str = Form(""),
+    db: Session = Depends(get_db),
+):
+    logger = get_siem_logger(request)
+    inspect_suspicious_fields(
+        logger, {"username": username, "email": email, "full_name": full_name}
+    )
+    form_data = {"username": username, "email": email, "full_name": full_name}
+
+    user, error = register_user(
+        db, username, email, full_name, password, logger=logger
+    )
+    if error or user is None:
+        flash(request, error or "Registration failed.", "danger")
+        return render_page(
+            request, "auth/register.html", {"form_data": form_data}, status_code=400
+        )
+
+    flash(request, "Account created successfully. You may now sign in.", "success")
+    return RedirectResponse(url="/login", status_code=303)
+
+
+@router.post("/logout", name="auth.logout", dependencies=[Depends(verify_csrf)])
+def logout(request: Request, user: User = Depends(require_user)):
+    username = user.username
+    request.session.clear()
+    get_siem_logger(request).log_event(
         "authentication",
         "LOGOUT",
         f"User '{username}' logged out",
@@ -101,28 +137,37 @@ def logout():
         username=username,
         status_code=200,
     )
-    flash("You have been signed out.", "info")
-    return redirect(url_for("auth.login"))
+    flash(request, "You have been signed out.", "info")
+    return RedirectResponse(url="/login", status_code=303)
 
 
-@auth_bp.route("/profile", methods=["GET", "POST"])
-@login_required
-def profile():
-    if request.method == "POST":
-        full_name = request.form.get("full_name", "")
-        email = request.form.get("email", "")
-        current_password = request.form.get("current_password", "")
-        new_password = request.form.get("new_password", "")
+@router.get("/profile", name="auth.profile")
+def profile_page(request: Request, user: User = Depends(require_user)):
+    return render_page(request, "auth/profile.html")
 
-        ok, message = update_user_profile(
-            current_user,
-            full_name=full_name,
-            email=email,
-            current_password=current_password,
-            new_password=new_password,
-        )
-        flash(message, "success" if ok else "danger")
-        if ok:
-            return redirect(url_for("auth.profile"))
 
-    return render_template("auth/profile.html")
+@router.post("/profile", name="auth.profile", dependencies=[Depends(verify_csrf)])
+def profile_submit(
+    request: Request,
+    full_name: str = Form(""),
+    email: str = Form(""),
+    current_password: str = Form(""),
+    new_password: str = Form(""),
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    logger = get_siem_logger(request)
+    inspect_suspicious_fields(logger, {"full_name": full_name, "email": email})
+    ok, message = update_user_profile(
+        db,
+        user,
+        full_name=full_name,
+        email=email,
+        current_password=current_password,
+        new_password=new_password,
+        logger=logger,
+    )
+    flash(request, message, "success" if ok else "danger")
+    if ok:
+        return RedirectResponse(url="/profile", status_code=303)
+    return render_page(request, "auth/profile.html", status_code=400)
