@@ -1,0 +1,415 @@
+/* SIEM Lab Portal — Dark SOC Theme (Splunk / Grafana inspired) */
+
+:root {
+  color-scheme: dark;
+  --siem-bg: #0b0f17;
+  --siem-surface: #111827;
+  --siem-surface-elevated: #161f30;
+  --siem-border: #253248;
+  --siem-text: #e5e7eb;
+  --siem-muted: #9ca3af;
+  --siem-accent: #38bdf8;
+  --siem-accent-hover: #0ea5e9;
+  --siem-success: #22c55e;
+  --siem-warning: #f59e0b;
+  --siem-danger: #ef4444;
+  --siem-critical: #f43f5e;
+  --siem-info: #60a5fa;
+  --siem-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --siem-scrollbar-track: #0b0f17;
+  --siem-scrollbar-thumb: #334155;
+  scrollbar-color: var(--siem-scrollbar-thumb) var(--siem-scrollbar-track);
+  accent-color: var(--siem-accent);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  background-color: var(--siem-bg);
+  color: var(--siem-text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  min-height: 100dvh;
+  margin: 0;
+}
+
+.font-mono {
+  font-family: var(--siem-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Layout Shell */
+.app-shell {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  min-height: 100dvh;
+}
+
+.app-sidebar {
+  background-color: var(--siem-surface);
+  border-inline-end: 1px solid var(--siem-border);
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 1rem;
+  position: sticky;
+  inset-block-start: 0;
+  block-size: 100dvh;
+  overflow-y: auto;
+}
+
+.brand-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-inline: 0.5rem;
+  padding-block-end: 1rem;
+  margin-block-end: 1rem;
+  border-block-end: 1px solid var(--siem-border);
+}
+
+.brand-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #0284c7, #22c55e);
+  display: grid;
+  place-items: center;
+  color: #04121d;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.nav-section-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--siem-muted);
+  padding: 0.75rem 0.65rem 0.35rem;
+}
+
+.sidebar-nav {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  color: #cbd5e1;
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 500;
+  border-inline-start: 3px solid transparent;
+}
+
+.sidebar-link:hover {
+  background-color: var(--siem-surface-elevated);
+  color: #ffffff;
+}
+
+.sidebar-link[aria-current="page"] {
+  background-color: rgba(56, 189, 248, 0.14);
+  color: #ffffff;
+  border-inline-start-color: var(--siem-accent);
+  font-weight: 600;
+}
+
+.sidebar-footer {
+  margin-block-start: auto;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--siem-border);
+}
+
+/* Main Workspace */
+.app-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.topbar {
+  background-color: var(--siem-surface);
+  border-block-end: 1px solid var(--siem-border);
+  padding: 0.75rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.mobile-menu-btn {
+  display: none;
+}
+
+.main-content {
+  padding: 1.5rem;
+  flex: 1;
+}
+
+/* Cards & KPI Panels */
+.soc-card {
+  background-color: var(--siem-surface);
+  border: 1px solid var(--siem-border);
+  border-radius: 8px;
+}
+
+.soc-card-header {
+  padding: 0.9rem 1.15rem;
+  border-block-end: 1px solid var(--siem-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.soc-card-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0;
+  color: #f8fafc;
+}
+
+.soc-card-body {
+  padding: 1.15rem;
+}
+
+.kpi-card {
+  background-color: var(--siem-surface);
+  border: 1px solid var(--siem-border);
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.kpi-label {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--siem-muted);
+}
+
+.kpi-value {
+  font-size: 1.65rem;
+  font-weight: 700;
+  font-family: var(--siem-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+/* Severity Badges (never rely on color alone — uppercase label included) */
+.sev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.18rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-family: var(--siem-mono);
+  letter-spacing: 0.03em;
+  border: 1px solid transparent;
+}
+
+.sev-INFO,
+.sev-LOW {
+  background-color: rgba(96, 165, 250, 0.14);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+.sev-WARNING,
+.sev-MEDIUM {
+  background-color: rgba(245, 158, 11, 0.15);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.sev-ERROR,
+.sev-HIGH {
+  background-color: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.sev-CRITICAL {
+  background-color: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.65);
+}
+
+.sev-SUCCESS {
+  background-color: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+/* Semantic Responsive Tables */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(560px, 75dvh);
+  container-type: inline-size;
+  border: 1px solid var(--siem-border);
+  border-radius: 6px;
+}
+
+.siem-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+.siem-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background-color: #161f30;
+}
+
+.siem-table th {
+  padding: 0.65rem 0.85rem;
+  text-align: start;
+  font-weight: 600;
+  color: #cbd5e1;
+  border-block-end: 1px solid var(--siem-border);
+  white-space: nowrap;
+}
+
+.siem-table td {
+  padding: 0.65rem 0.85rem;
+  border-block-end: 1px solid rgba(37, 50, 72, 0.65);
+  vertical-align: middle;
+  color: var(--siem-text);
+}
+
+.siem-table tbody tr:hover {
+  background-color: rgba(56, 189, 248, 0.06);
+}
+
+/* Forms & Inputs (dark theme + accessible validation) */
+.form-control,
+.form-select {
+  background-color: #0d1320;
+  border: 1px solid #334155;
+  color: var(--siem-text);
+  font-size: max(1rem, 0.9375rem);
+}
+
+.form-control:focus,
+.form-select:focus {
+  background-color: #0d1320;
+  color: #ffffff;
+  border-color: var(--siem-accent);
+  box-shadow: 0 0 0 0.2rem rgba(56, 189, 248, 0.25);
+}
+
+.form-control:user-invalid,
+.form-select:user-invalid {
+  border-color: var(--siem-danger);
+}
+
+.form-label {
+  color: #cbd5e1;
+  font-weight: 500;
+  margin-block-end: 0.35rem;
+}
+
+.form-text {
+  color: var(--siem-muted);
+}
+
+:focus-visible {
+  outline: 2px solid var(--siem-accent);
+  outline-offset: 2px;
+}
+
+/* Auth Pages */
+.auth-wrapper {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: radial-gradient(circle at top, #132038 0%, #0b0f17 60%);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  background-color: var(--siem-surface);
+  border: 1px solid var(--siem-border);
+  border-radius: 10px;
+  padding: 2rem;
+}
+
+/* Native Modal Dialogs */
+dialog.siem-dialog {
+  background-color: var(--siem-surface);
+  color: var(--siem-text);
+  border: 1px solid var(--siem-border);
+  border-radius: 10px;
+  padding: 1.5rem;
+  max-width: 440px;
+  width: calc(100% - 2rem);
+}
+
+dialog.siem-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.siem-dialog::backdrop {
+  background-color: rgba(3, 7, 18, 0.78);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+/* Responsive Sidebar Drawer for smaller viewports */
+@media (max-width: 991.98px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .app-sidebar {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: 260px;
+    z-index: 1040;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease-out;
+  }
+
+  .app-sidebar.is-open {
+    transform: translateX(0);
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+}

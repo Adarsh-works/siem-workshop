@@ -1,0 +1,262 @@
+{% extends "base.html" %}
+{% block title %}Admin SOC Dashboard — SIEM Lab Portal{% endblock %}
+{% block page_heading %}Admin SOC Dashboard{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <p class="small text-secondary mb-0">Live telemetry aggregated from SQLAlchemy database &amp; structured JSONL logs.</p>
+  <button id="refresh-dashboard-btn" type="button" class="btn btn-outline-info btn-sm">Refresh Metrics</button>
+</div>
+
+<!-- KPI Grid -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">Registered Users</span>
+      <span id="kpi-total-users" class="kpi-value text-white">{{ stats.kpis.total_users }}</span>
+      <span class="small text-secondary">Active: <span id="kpi-active-users" class="font-mono">{{ stats.kpis.active_users }}</span></span>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">Successful Logins</span>
+      <span id="kpi-successful-logins" class="kpi-value text-success">{{ stats.kpis.successful_logins }}</span>
+      <span class="small text-secondary">Authentication events</span>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">Failed Logins</span>
+      <span id="kpi-failed-logins" class="kpi-value text-warning">{{ stats.kpis.failed_logins }}</span>
+      <span class="small text-secondary">Lockouts: <span class="font-mono">{{ stats.kpis.account_lockouts }}</span></span>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">Total Logged Events</span>
+      <span id="kpi-total-events" class="kpi-value text-info">{{ stats.kpis.total_events }}</span>
+      <span class="small text-secondary">Across 6 JSONL streams</span>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">HTTP Errors (4xx/5xx)</span>
+      <span id="kpi-http-errors" class="kpi-value text-danger">{{ stats.kpis.http_errors }}</span>
+      <span class="small text-secondary">Recorded in web.jsonl</span>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">Database Operations</span>
+      <span id="kpi-db-operations" class="kpi-value text-white">{{ stats.kpis.db_operations }}</span>
+      <span class="small text-secondary">SQLAlchemy telemetry</span>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">Security Alerts</span>
+      <span id="kpi-security-alerts" class="kpi-value text-danger">{{ stats.kpis.security_alerts }}</span>
+      <span class="small text-secondary"><a href="{{ url_for('security.index') }}" class="text-info text-decoration-none">Open monitor &rarr;</a></span>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <span class="kpi-label">Records &amp; Vault Files</span>
+      <span class="kpi-value text-white">{{ stats.kpis.total_records }} / {{ stats.kpis.total_files }}</span>
+      <span class="small text-secondary">Database items</span>
+    </div>
+  </div>
+</div>
+
+<!-- Charts Row -->
+<div class="row g-3 mb-4">
+  <div class="col-lg-4">
+    <section class="soc-card h-100">
+      <div class="soc-card-header">
+        <h2 class="soc-card-title">Events by Log Category</h2>
+      </div>
+      <div class="soc-card-body" style="height: 270px;">
+        <canvas id="categoryChart" aria-label="Events by category chart"></canvas>
+      </div>
+    </section>
+  </div>
+  <div class="col-lg-4">
+    <section class="soc-card h-100">
+      <div class="soc-card-header">
+        <h2 class="soc-card-title">Severity Distribution</h2>
+      </div>
+      <div class="soc-card-body" style="height: 270px;">
+        <canvas id="severityChart" aria-label="Severity breakdown chart"></canvas>
+      </div>
+    </section>
+  </div>
+  <div class="col-lg-4">
+    <section class="soc-card h-100">
+      <div class="soc-card-header">
+        <h2 class="soc-card-title">Event Volume Timeline (UTC)</h2>
+      </div>
+      <div class="soc-card-body" style="height: 270px;">
+        <canvas id="timelineChart" aria-label="Event timeline chart"></canvas>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- Log Generation Engine Control Panel -->
+<section class="soc-card mb-4">
+  <div class="soc-card-header">
+    <div>
+      <h2 class="soc-card-title">Python Log Generation Engine (Controlled Lab Traffic)</h2>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <span id="gen-status-badge" class="sev-badge sev-INFO">IDLE</span>
+      <span id="gen-status-detail" class="small text-secondary font-mono">Ready</span>
+    </div>
+  </div>
+  <div class="soc-card-body">
+    <form id="log-generator-form" class="row g-3 align-items-end">
+      <div class="col-md-3">
+        <label for="gen-category" class="form-label">Event Category</label>
+        <select id="gen-category" class="form-select">
+          <option value="all">All Categories</option>
+          <option value="auth">Authentication (auth)</option>
+          <option value="web">Web Access (web)</option>
+          <option value="http_errors">HTTP Errors (http_errors)</option>
+          <option value="db">Database Events (db)</option>
+          <option value="file">File Operations (file)</option>
+          <option value="security">Security Events (security)</option>
+          <option value="app">Application Events (app)</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="gen-mode" class="form-label">Activity Profile</label>
+        <select id="gen-mode" class="form-select">
+          <option value="mixed">Mixed (Normal + Suspicious)</option>
+          <option value="normal">Normal Activity Only</option>
+          <option value="suspicious">Simulated Suspicious</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label for="gen-rate" class="form-label">Rate (events/sec)</label>
+        <input id="gen-rate" type="number" class="form-control" min="1" max="500" value="10" required>
+      </div>
+      <div class="col-md-2">
+        <label for="gen-duration" class="form-label">Duration (sec)</label>
+        <input id="gen-duration" type="number" class="form-control" min="1" max="3600" value="15" required>
+      </div>
+      <div class="col-md-3">
+        <label for="gen-ratio" class="form-label">Suspicious Ratio (0.0–1.0)</label>
+        <input id="gen-ratio" type="number" step="0.05" min="0" max="1" class="form-control" value="0.25">
+      </div>
+      <div class="col-md-4">
+        <label for="gen-ips" class="form-label">Custom Source IPs (optional)</label>
+        <input id="gen-ips" type="text" class="form-control" placeholder="192.0.2.10, 198.51.100.20" spellcheck="false">
+      </div>
+      <div class="col-md-4">
+        <label for="gen-users" class="form-label">Custom Usernames (optional)</label>
+        <input id="gen-users" type="text" class="form-control" placeholder="soc_analyst1, svc_audit" spellcheck="false">
+      </div>
+      <div class="col-md-2">
+        <label for="gen-severity" class="form-label">Severity Override</label>
+        <select id="gen-severity" class="form-select">
+          <option value="">Auto (Realistic)</option>
+          <option value="INFO">INFO</option>
+          <option value="WARNING">WARNING</option>
+          <option value="ERROR">ERROR</option>
+          <option value="CRITICAL">CRITICAL</option>
+        </select>
+      </div>
+      <div class="col-md-2 d-flex gap-2">
+        <button id="gen-start-btn" type="submit" class="btn btn-primary flex-fill">Start</button>
+        <button id="gen-stop-btn" type="button" class="btn btn-outline-danger" disabled>Stop</button>
+      </div>
+    </form>
+    <div id="gen-feedback" class="small text-info mt-2" aria-live="polite"></div>
+  </div>
+</section>
+
+<!-- Recent Events Tables -->
+<div class="row g-4">
+  <div class="col-xl-6">
+    <section class="soc-card">
+      <div class="soc-card-header">
+        <h2 id="recent-sec-title" class="soc-card-title">Recent Security Events</h2>
+        <a href="{{ url_for('security.index') }}" class="btn btn-outline-secondary btn-sm">View all</a>
+      </div>
+      <div class="soc-card-body p-0">
+        <div tabindex="0" role="region" aria-labelledby="recent-sec-title" class="table-wrapper border-0 rounded-0">
+          <table class="siem-table">
+            <thead>
+              <tr>
+                <th>UTC Time</th>
+                <th>Severity</th>
+                <th>Event Type</th>
+                <th>User / IP</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for ev in stats.recent_security_events %}
+              <tr>
+                <td class="font-mono small text-secondary text-nowrap">{{ ev.timestamp }}</td>
+                <td><span class="sev-badge sev-{{ ev.severity }}">{{ ev.severity }}</span></td>
+                <td class="font-mono small">{{ ev.event_type }}</td>
+                <td class="font-mono small">{{ ev.username or '-' }}<br><span class="text-secondary">{{ ev.source_ip or '-' }}</span></td>
+                <td class="small">{{ ev.message }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="5" class="text-center text-secondary py-4">No security events logged yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="col-xl-6">
+    <section class="soc-card">
+      <div class="soc-card-header">
+        <h2 id="recent-act-title" class="soc-card-title">Recent User Activities</h2>
+        <a href="{{ url_for('activities.index') }}" class="btn btn-outline-secondary btn-sm">Manage records</a>
+      </div>
+      <div class="soc-card-body p-0">
+        <div tabindex="0" role="region" aria-labelledby="recent-act-title" class="table-wrapper border-0 rounded-0">
+          <table class="siem-table">
+            <thead>
+              <tr>
+                <th>UTC Time</th>
+                <th>Source</th>
+                <th>Event Type</th>
+                <th>User</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for ev in stats.recent_user_activities %}
+              <tr>
+                <td class="font-mono small text-secondary text-nowrap">{{ ev.timestamp }}</td>
+                <td class="font-mono small text-info">{{ ev.source }}</td>
+                <td class="font-mono small">{{ ev.event_type }}</td>
+                <td class="font-mono small">{{ ev.username or 'system' }}</td>
+                <td class="small">{{ ev.message }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="5" class="text-center text-secondary py-4">No user activities logged yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script id="dashboard-initial-data" type="application/json">{{ stats|tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+<script src="{{ url_for('static', filename='js/generator.js') }}"></script>
+{% endblock %}

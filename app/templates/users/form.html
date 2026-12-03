@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Create User' if mode == 'create' else 'Edit User' }} — SIEM Lab Portal{% endblock %}
+{% block page_heading %}{{ 'Create User' if mode == 'create' else 'Edit User: ' ~ user_obj.username }}{% endblock %}
+
+{% block content %}
+<div class="soc-card" style="max-width: 680px;">
+  <div class="soc-card-header">
+    <h2 class="soc-card-title">{{ 'New User Account' if mode == 'create' else 'Update Account' }}</h2>
+    <a href="{{ url_for('users.index') }}" class="btn btn-outline-secondary btn-sm">Back to Users</a>
+  </div>
+  <div class="soc-card-body">
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      {% if mode == 'create' %}
+      <div class="mb-3">
+        <label for="username" class="form-label">Username</label>
+        <input type="text" class="form-control" id="username" name="username"
+               value="{{ form_data.username or '' }}" minlength="3" maxlength="64"
+               pattern="[A-Za-z0-9_.\-]{3,64}" spellcheck="false" required>
+      </div>
+      {% else %}
+      <div class="mb-3">
+        <label for="username" class="form-label">Username</label>
+        <input type="text" class="form-control" id="username" value="{{ user_obj.username }}" disabled>
+      </div>
+      {% endif %}
+
+      <div class="mb-3">
+        <label for="full_name" class="form-label">Full name</label>
+        <input type="text" class="form-control" id="full_name" name="full_name"
+               value="{{ form_data.full_name or '' }}" maxlength="120" required>
+      </div>
+
+      <div class="mb-3">
+        <label for="email" class="form-label">Email address</label>
+        <input type="email" class="form-control" id="email" name="email"
+               value="{{ form_data.email or '' }}" maxlength="120" required>
+      </div>
+
+      <div class="mb-3">
+        <label for="role" class="form-label">Role</label>
+        <select id="role" name="role" class="form-select">
+          <option value="user" {% if form_data.role == 'user' %}selected{% endif %}>Standard User (user)</option>
+          <option value="admin" {% if form_data.role == 'admin' %}selected{% endif %}>Administrator (admin)</option>
+        </select>
+      </div>
+
+      <div class="mb-3">
+        <label for="password" class="form-label">
+          {{ 'Initial Password' if mode == 'create' else 'Reset Password (optional)' }}
+        </label>
+        <input type="password" class="form-control" id="password" name="password"
+               minlength="8" autocomplete="new-password" {% if mode == 'create' %}required{% endif %}>
+        <div class="form-text">Minimum 8 characters.{% if mode == 'edit' %} Leave blank to preserve current password.{% endif %}</div>
+      </div>
+
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="is_active" name="is_active" value="1"
+               {% if form_data.is_active %}checked{% endif %}>
+        <label class="form-check-label" for="is_active">Account is active</label>
+      </div>
+
+      {% if mode == 'edit' and user_obj.is_locked() %}
+      <div class="form-check mb-4">
+        <input class="form-check-input" type="checkbox" id="unlock_account" name="unlock_account" value="1">
+        <label class="form-check-label text-warning" for="unlock_account">Clear account lockout and reset failed attempts</label>
+      </div>
+      {% endif %}
+
+      <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary">{{ 'Create User' if mode == 'create' else 'Save Changes' }}</button>
+        <a href="{{ url_for('users.index') }}" class="btn btn-outline-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,41 @@
+# SIEM Lab Portal - Structured Logging Reference Configuration
+# Active runtime parameters are controlled via environment variables in .env
+
+version: 1
+format: jsonlines
+timestamp_timezone: UTC
+timestamp_format: "%Y-%m-%dT%H:%M:%S.%fZ"
+
+categories:
+  application:
+    file: logs/application.jsonl
+    sourcetype: siem_lab:application
+  authentication:
+    file: logs/authentication.jsonl
+    sourcetype: siem_lab:authentication
+  security:
+    file: logs/security.jsonl
+    sourcetype: siem_lab:security
+  database:
+    file: logs/database.jsonl
+    sourcetype: siem_lab:database
+  web:
+    file: logs/web.jsonl
+    sourcetype: siem_lab:web
+  file_operations:
+    file: logs/file_operations.jsonl
+    sourcetype: siem_lab:file_operations
+
+redaction:
+  masked_keys:
+    - password
+    - passwd
+    - secret
+    - token
+    - cookie
+    - session
+    - authorization
+    - api_key
+    - dsn
+    - credential
+    - csrf

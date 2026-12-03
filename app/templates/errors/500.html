@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% set code = 500 %}
+{% set title = "Internal Server Error" %}
+{% set sev = "ERROR" %}
+{% set message = "An unexpected application error occurred. The incident has been logged for investigation." %}
+{% block title %}500 Server Error — SIEM Lab Portal{% endblock %}
+{% block page_heading %}Server Error{% endblock %}
+{% block content %}{% include "errors/_error_body.html" %}{% endblock %}
+{% block auth_content %}{% include "errors/_error_body.html" %}{% endblock %}

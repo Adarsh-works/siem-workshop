@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Activity Records — SIEM Lab Portal{% endblock %}
+{% block page_heading %}Activity Management{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <p class="small text-secondary mb-0">Create, search, update, and export operational records. Every action emits structured telemetry.</p>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('activities.export_activities', format='csv', q=filters.q, category=filters.category, status=filters.status, severity=filters.severity) }}"
+       class="btn btn-outline-secondary btn-sm">Export CSV</a>
+    <a href="{{ url_for('activities.export_activities', format='json', q=filters.q, category=filters.category, status=filters.status, severity=filters.severity) }}"
+       class="btn btn-outline-secondary btn-sm">Export JSON</a>
+    <a href="{{ url_for('activities.create_activity') }}" class="btn btn-primary btn-sm">New Record</a>
+  </div>
+</div>
+
+<section class="soc-card mb-4">
+  <div class="soc-card-body">
+    <search>
+      <form method="GET" action="{{ url_for('activities.index') }}" class="row g-3 align-items-end">
+        <div class="col-md-4">
+          <label for="act-q" class="form-label">Search records</label>
+          <input id="act-q" name="q" type="search" class="form-control" value="{{ filters.q }}"
+                 placeholder="Title or description..." spellcheck="false">
+        </div>
+        <div class="col-md-2">
+          <label for="act-cat" class="form-label">Category</label>
+          <select id="act-cat" name="category" class="form-select">
+            <option value="">All</option>
+            {% for c in categories %}
+              <option value="{{ c }}" {% if filters.category == c %}selected{% endif %}>{{ c }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label for="act-status" class="form-label">Status</label>
+          <select id="act-status" name="status" class="form-select">
+            <option value="">All</option>
+            {% for s in statuses %}
+              <option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label for="act-sev" class="form-label">Severity</label>
+          <select id="act-sev" name="severity" class="form-select">
+            <option value="">All</option>
+            {% for sv in severities %}
+              <option value="{{ sv }}" {% if filters.severity == sv %}selected{% endif %}>{{ sv }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+          <button type="submit" class="btn btn-primary flex-fill">Filter</button>
+          <a href="{{ url_for('activities.index') }}" class="btn btn-outline-secondary">Reset</a>
+        </div>
+      </form>
+    </search>
+  </div>
+</section>
+
+<section class="soc-card">
+  <div class="soc-card-header">
+    <h2 id="act-table-title" class="soc-card-title">Activity Records ({{ pagination.total }})</h2>
+  </div>
+  <div class="soc-card-body p-0">
+    <div tabindex="0" role="region" aria-labelledby="act-table-title" class="table-wrapper border-0 rounded-0">
+      <table class="siem-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Title</th>
+            <th>Category</th>
+            <th>Severity</th>
+            <th>Status</th>
+            <th>Owner</th>
+            <th>Updated (UTC)</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in records %}
+          <tr>
+            <td class="font-mono small text-secondary">#{{ r.id }}</td>
+            <td>
+              <div class="fw-semibold text-white">{{ r.title }}</div>
+              <div class="small text-secondary">{{ r.description[:90] }}{% if r.description|length > 90 %}...{% endif %}</div>
+            </td>
+            <td class="font-mono small">{{ r.category }}</td>
+            <td><span class="sev-badge sev-{{ r.severity }}">{{ r.severity }}</span></td>
+            <td class="font-mono small">{{ r.status }}</td>
+            <td class="font-mono small">{{ r.owner.username if r.owner else '-' }}</td>
+            <td class="font-mono small text-secondary">{{ r.updated_at.strftime('%Y-%m-%d %H:%M') }}</td>
+            <td class="text-nowrap">
+              <a href="{{ url_for('activities.edit_activity', record_id=r.id) }}" class="btn btn-outline-info btn-sm">Edit</a>
+              <button type="button" class="btn btn-outline-danger btn-sm"
+                      data-confirm-action="{{ url_for('activities.delete_activity', record_id=r.id) }}"
+                      data-confirm-message="Delete record '#{{ r.id }}: {{ r.title }}'?">
+                Delete
+              </button>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="8" class="text-center text-secondary py-4">No activity records found.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% if pagination.pages > 1 %}
+  <div class="soc-card-header border-top border-bottom-0">
+    <nav aria-label="Activity pagination">
+      <ul class="pagination pagination-sm mb-0">
+        {% if pagination.has_prev %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('activities.index', page=pagination.prev_num, q=filters.q, category=filters.category, status=filters.status, severity=filters.severity) }}">Previous</a></li>
+        {% endif %}
+        {% if pagination.has_next %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('activities.index', page=pagination.next_num, q=filters.q, category=filters.category, status=filters.status, severity=filters.severity) }}">Next</a></li>
+        {% endif %}
+      </ul>
+    </nav>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

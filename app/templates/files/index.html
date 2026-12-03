@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}File Vault — SIEM Lab Portal{% endblock %}
+{% block page_heading %}Secure File Management{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-4">
+    <section class="soc-card">
+      <div class="soc-card-header">
+        <h2 class="soc-card-title">Upload Artifact</h2>
+      </div>
+      <div class="soc-card-body">
+        <form method="POST" action="{{ url_for('files.upload_file') }}" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+          <div class="mb-3">
+            <label for="file" class="form-label">Select file</label>
+            <input type="file" class="form-control" id="file" name="file" required>
+            <div class="form-text">
+              Max size: {{ max_size_mb }} MB.<br>
+              Allowed: <span class="font-mono">{{ allowed_extensions|join(', ') }}</span>
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <label for="description" class="form-label">Description (optional)</label>
+            <input type="text" class="form-control" id="description" name="description" maxlength="255"
+                   placeholder="e.g., Sample firewall audit log">
+          </div>
+
+          <button type="submit" class="btn btn-primary w-100">Upload File</button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <div class="col-lg-8">
+    <section class="soc-card mb-3">
+      <div class="soc-card-body">
+        <search>
+          <form method="GET" action="{{ url_for('files.index') }}" class="d-flex gap-2">
+            <label for="files-q" class="visually-hidden">Search files</label>
+            <input id="files-q" name="q" type="search" class="form-control" value="{{ q }}"
+                   placeholder="Search filenames or descriptions..." spellcheck="false">
+            <button type="submit" class="btn btn-primary">Search</button>
+            <a href="{{ url_for('files.index') }}" class="btn btn-outline-secondary">Reset</a>
+          </form>
+        </search>
+      </div>
+    </section>
+
+    <section class="soc-card">
+      <div class="soc-card-header">
+        <h2 id="files-table-title" class="soc-card-title">Stored Files ({{ pagination.total }})</h2>
+      </div>
+      <div class="soc-card-body p-0">
+        <div tabindex="0" role="region" aria-labelledby="files-table-title" class="table-wrapper border-0 rounded-0">
+          <table class="siem-table">
+            <thead>
+              <tr>
+                <th>Filename</th>
+                <th>Size</th>
+                <th>SHA-256 (prefix)</th>
+                <th>Owner</th>
+                <th>Uploaded (UTC)</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for f in files %}
+              <tr>
+                <td>
+                  <div class="fw-semibold text-white">{{ f.original_filename }}</div>
+                  {% if f.description %}<div class="small text-secondary">{{ f.description }}</div>{% endif %}
+                </td>
+                <td class="font-mono small">{{ f.size_bytes }} B</td>
+                <td class="font-mono small text-secondary">{{ f.sha256_hash[:12] }}...</td>
+                <td class="font-mono small">{{ f.uploader.username if f.uploader else '-' }}</td>
+                <td class="font-mono small text-secondary">{{ f.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td class="text-nowrap">
+                  <a href="{{ url_for('files.download_file', file_id=f.id) }}" class="btn btn-outline-info btn-sm">Download</a>
+                  <button type="button" class="btn btn-outline-danger btn-sm"
+                          data-confirm-action="{{ url_for('files.delete_file', file_id=f.id) }}"
+                          data-confirm-message="Delete file '{{ f.original_filename }}' permanently?">
+                    Delete
+                  </button>
+                </td>
+              </tr>
+              {% else %}
+              <tr><td colspan="6" class="text-center text-secondary py-4">No files uploaded yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

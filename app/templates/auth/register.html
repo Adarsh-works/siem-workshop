@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Create Account — SIEM Lab Portal{% endblock %}
+
+{% block auth_content %}
+<div class="auth-wrapper">
+  <div class="auth-card">
+    <div class="d-flex align-items-center gap-3 mb-4">
+      <div class="brand-badge" aria-hidden="true">SL</div>
+      <div>
+        <h1 class="h4 text-white mb-0">Create Account</h1>
+        <p class="small text-secondary mb-0">Register a standard SIEM lab user</p>
+      </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div aria-live="polite">
+          {% for category, message in messages %}
+            <div class="alert alert-{{ category }} py-2" role="alert">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <form method="POST" action="{{ url_for('auth.register') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="mb-3">
+        <label for="full_name" class="form-label">Full name</label>
+        <input type="text" class="form-control" id="full_name" name="full_name"
+               value="{{ form_data.full_name or '' }}"
+               autocomplete="name" maxlength="120" enterkeyhint="next" required>
+      </div>
+
+      <div class="mb-3">
+        <label for="username" class="form-label">Username</label>
+        <input type="text" class="form-control" id="username" name="username"
+               value="{{ form_data.username or '' }}"
+               autocomplete="username" autocorrect="off" autocapitalize="none"
+               spellcheck="false" minlength="3" maxlength="64"
+               pattern="[A-Za-z0-9_.\-]{3,64}" aria-describedby="username-help"
+               enterkeyhint="next" required>
+        <div id="username-help" class="form-text">3–64 characters: letters, numbers, dots, underscores, or hyphens.</div>
+      </div>
+
+      <div class="mb-3">
+        <label for="email" class="form-label">Email address</label>
+        <input type="email" class="form-control" id="email" name="email"
+               value="{{ form_data.email or '' }}"
+               autocomplete="email" spellcheck="false" maxlength="120"
+               enterkeyhint="next" required>
+      </div>
+
+      <div class="mb-4">
+        <div class="d-flex justify-content-between align-items-center">
+          <label for="password" class="form-label">Password</label>
+          <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none"
+                  data-toggle-password="password" aria-pressed="false" aria-label="Show password">
+            Show
+          </button>
+        </div>
+        <input type="password" class="form-control" id="password" name="password"
+               autocomplete="new-password" minlength="8"
+               aria-describedby="password-help" enterkeyhint="done" required>
+        <div id="password-help" class="form-text">Minimum 8 characters.</div>
+      </div>
+
+      <button type="submit" class="btn btn-primary w-100">Create Account</button>
+    </form>
+
+    <hr class="border-secondary my-4">
+    <p class="small text-secondary mb-0 text-center">
+      Already registered?
+      <a href="{{ url_for('auth.login') }}" class="text-info">Sign in</a>
+    </p>
+  </div>
+</div>
+{% endblock %}
