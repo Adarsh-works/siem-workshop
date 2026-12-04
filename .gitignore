@@ -11,14 +11,18 @@ instance/
 *.db
 *.sqlite3
 
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
 # Environment & Secrets
 .env
 .env.local
 .env.*.local
 
-# Generated Logs & Uploads (keep sample logs & .gitkeep)
+# Generated Logs & Uploads
 logs/*.jsonl
-!logs/sample/*.jsonl
+logs/synthetic/*.jsonl
 uploads/*
 !uploads/.gitkeep
 

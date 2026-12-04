@@ -1,0 +1,32 @@
+# ==============================================================================
+# Systemd Service Unit — Company Management Portal (FastAPI + UvicornWorker)
+# Install to: /etc/systemd/system/company-portal.service
+# ==============================================================================
+
+[Unit]
+Description=Company Management Portal (FastAPI / Gunicorn)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=notify
+User=portalapp
+Group=portalapp
+WorkingDirectory=/opt/company-portal
+EnvironmentFile=/opt/company-portal/.env
+ExecStart=/opt/company-portal/.venv/bin/gunicorn \
+    -k uvicorn.workers.UvicornWorker \
+    --workers 3 \
+    --bind 127.0.0.1:8000 \
+    --access-logfile /var/log/company-portal/gunicorn-access.log \
+    --error-logfile /var/log/company-portal/gunicorn-error.log \
+    --capture-output \
+    run:app
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

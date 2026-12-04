@@ -1,40 +1,41 @@
 # ==============================================================================
-# SIEM Lab Portal — Sample Splunk Processing Language (SPL) Searches
+# Sample SPL Queries — Company Management Portal & Infrastructure Logs
 # ==============================================================================
 
-# 1. Authentication: Failed logins & account lockouts by source IP and username
-index=siem_lab sourcetype="siem_lab:authentication" event_type IN ("LOGIN_FAILED", "ACCOUNT_LOCKED")
+# 1. Authentication: Failed logins and account lockouts
+index=company_portal sourcetype="company_portal:authentication" event_type IN ("LOGIN_FAILED", "ACCOUNT_LOCKED")
 | stats count by source_ip, username, event_type
 | sort -count
 
-# 2. Authentication: Brute-force burst detection (5+ failures within 5 minutes)
-index=siem_lab sourcetype="siem_lab:authentication" event_type="LOGIN_FAILED"
-| bin _time span=5m
-| stats count as failed_attempts values(username) as targeted_users by _time, source_ip
-| where failed_attempts >= 5
-
-# 3. Security: Access denied, suspicious probes, and rate limit events
-index=siem_lab sourcetype="siem_lab:security"
-| table _time, severity, event_type, username, source_ip, endpoint, message
+# 2. Application: Employee & record CRUD audit trail
+index=company_portal sourcetype="company_portal:application" event_type IN ("USER_CREATED", "USER_UPDATED", "USER_DELETED", "EMPLOYEE_CREATED", "EMPLOYEE_UPDATED", "EMPLOYEE_DELETED", "RECORD_CREATED", "RECORD_UPDATED", "RECORD_DELETED", "REPORT_EXPORTED")
+| table _time, event_type, username, endpoint, message
 | sort -_time
 
-# 4. Web: HTTP error rate (403, 404, 429, 500) over time
-index=siem_lab sourcetype="siem_lab:web" status_code>=400
-| timechart span=5m count by status_code
+# 3. REST API: Requests by HTTP method (GET/POST/PUT/PATCH/DELETE) and status
+index=company_portal sourcetype="company_portal:api"
+| stats count avg(details.duration_ms) as avg_ms by http_method, endpoint, status_code
 
-# 5. Database: Slow queries and connection/query errors
-index=siem_lab sourcetype="siem_lab:database" event_type IN ("DB_SLOW_QUERY", "DB_QUERY_ERROR", "DB_CONNECTION_FAILURE")
-| table _time, severity, event_type, details.duration_ms, details.operation, message
-
-# 6. File Operations: Upload, download, and deletion audit trail
-index=siem_lab sourcetype="siem_lab:file_operations"
+# 4. File Operations: Uploads, downloads, and deletions
+index=company_portal sourcetype="company_portal:file_operations"
 | table _time, event_type, username, source_ip, details.filename, details.size_bytes, details.outcome
 
-# 7. Application: User & record CRUD audit log
-index=siem_lab sourcetype="siem_lab:application" event_type IN ("USER_CREATED", "USER_UPDATED", "USER_DELETED", "RECORD_CREATED", "RECORD_UPDATED", "RECORD_DELETED")
-| table _time, event_type, username, details.actor, details.target_user, details.record_id, message
+# 5. Database: Slow queries and query/connection errors
+index=company_portal sourcetype="company_portal:database" event_type IN ("DB_SLOW_QUERY", "DB_QUERY_ERROR", "DB_CONNECTION_FAILURE")
+| table _time, severity, event_type, details.duration_ms, details.operation, message
 
-# 8. Cross-source correlation: Real vs. simulated lab traffic split
-index=siem_lab
-| eval origin=if(simulated=="true", "Log Generator", "Live User Activity")
-| stats count by origin, source, severity
+# 6. Security Events: Access denied, suspicious probes, invalid input, rate limits
+index=company_portal sourcetype="company_portal:security"
+| table _time, severity, event_type, username, source_ip, endpoint, message
+
+# 7. Real Nginx Reverse Proxy Logs: Slow upstream responses & 4xx/5xx status
+index=company_infra sourcetype="nginx:plus:kv"
+| table _time, method, url, status, request_time, upstream_addr, upstream_status, upstream_response_time, request_id
+
+# 8. Real PostgreSQL & vsftpd Infrastructure Logs
+index=company_infra sourcetype IN ("postgresql:log", "vsftpd")
+| sort -_time
+
+# 9. Synthetic Test Generator Traffic (isolated index)
+index=company_portal_synthetic synthetic=true
+| stats count by event_category, event_type, severity

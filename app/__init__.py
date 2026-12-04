@@ -1,25 +1,23 @@
-"""FastAPI application factory for SIEM Lab Portal."""
+"""FastAPI application factory for Company Management Portal."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Type
 
-from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi.middleware import SlowAPIMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import Config
 from app.database import Base, create_db_engine, create_session_factory
-from app.generators.engine import LogGenerationManager
-from app.logging.hooks import attach_sqlalchemy_hooks, register_fastapi_hooks
-from app.logging.logger import SiemLogger, set_default_siem_logger
-from app.routes import register_routers
-from app.security import UnauthenticatedRedirect, build_limiter, redirect_to_login
-from app.services.hec_service import SplunkHECForwarder
-from app.templating import build_templates
+from app.hooks import attach_sqlalchemy_hooks, register_fastapi_hooks
+from app.logging_config import PortalLogger, set_default_portal_logger
+from app.security import build_limiter
+from routes import register_routers
 
 
 def _resolve_settings(config_override: Type[Config] | dict[str, Any] | None):
@@ -34,69 +32,55 @@ def _resolve_settings(config_override: Type[Config] | dict[str, Any] | None):
 
 
 def create_app(config_class: Type[Config] | dict[str, Any] | None = None) -> FastAPI:
-    """Create and configure the FastAPI application."""
     settings = _resolve_settings(config_class)
+    base_dir = Path(__file__).resolve().parent.parent
 
     Path(settings.UPLOAD_FOLDER).mkdir(parents=True, exist_ok=True)
     Path(settings.LOG_DIR).mkdir(parents=True, exist_ok=True)
 
     app = FastAPI(
-        title="SIEM Lab Portal",
-        description="Controlled cybersecurity SIEM log generation & monitoring portal.",
+        title="Company Management Portal API",
+        description="Corporate operations portal (FastAPI + React) for SIEM workshop log generation.",
         version="2.0.0",
     )
 
-    hec_forwarder = SplunkHECForwarder.from_config(
-        {
-            "SPLUNK_HEC_ENABLED": settings.SPLUNK_HEC_ENABLED,
-            "SPLUNK_HEC_URL": settings.SPLUNK_HEC_URL,
-            "SPLUNK_HEC_TOKEN": settings.SPLUNK_HEC_TOKEN,
-            "SPLUNK_HEC_INDEX": settings.SPLUNK_HEC_INDEX,
-            "SPLUNK_HEC_VERIFY_SSL": settings.SPLUNK_HEC_VERIFY_SSL,
-            "SPLUNK_HEC_TIMEOUT": settings.SPLUNK_HEC_TIMEOUT,
-        }
-    )
-    siem_logger = SiemLogger(
+    portal_logger = PortalLogger(
         log_dir=settings.LOG_DIR,
         app_name=settings.APP_NAME,
         environment=settings.ENVIRONMENT,
-        host=settings.APP_HOST,
+        hostname=settings.APP_HOST,
         max_bytes=settings.LOG_MAX_BYTES,
         backup_count=settings.LOG_BACKUP_COUNT,
-        hec_forwarder=hec_forwarder,
     )
-    set_default_siem_logger(siem_logger)
+    set_default_portal_logger(portal_logger)
 
     engine = create_db_engine(settings.SQLALCHEMY_DATABASE_URI)
     session_factory = create_session_factory(engine)
 
     app.state.settings = settings
-    app.state.siem_logger = siem_logger
-    app.state.log_generator_manager = LogGenerationManager(siem_logger)
+    app.state.portal_logger = portal_logger
     app.state.engine = engine
     app.state.session_factory = session_factory
-    app.state.templates = build_templates(settings)
     app.state.limiter = build_limiter(settings)
 
-    static_dir = Path(__file__).resolve().parent / "static"
-    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
-
-    # Add SlowAPI inside siem_request_middleware so request_id/context is always set
     if settings.RATELIMIT_ENABLED:
         app.add_middleware(SlowAPIMiddleware)
 
-    # Register HTTP logging hooks and exception handlers before outer SessionMiddleware
-    register_fastapi_hooks(app, siem_logger)
+    register_fastapi_hooks(app, portal_logger)
 
-    @app.exception_handler(UnauthenticatedRedirect)
-    async def _redirect_to_login(request: Request, exc: UnauthenticatedRedirect):
-        return RedirectResponse(url=redirect_to_login(exc.next_url), status_code=303)
+    if settings.CORS_ORIGINS:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.CORS_ORIGINS,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
-    # SessionMiddleware must wrap inner middlewares/routes so request.session is available everywhere
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.SECRET_KEY,
-        session_cookie="siem_session",
+        session_cookie="portal_session",
         max_age=settings.PERMANENT_SESSION_LIFETIME_MINUTES * 60,
         same_site=settings.SESSION_COOKIE_SAMESITE,
         https_only=settings.SESSION_COOKIE_SECURE,
@@ -104,13 +88,31 @@ def create_app(config_class: Type[Config] | dict[str, Any] | None = None) -> Fas
 
     register_routers(app)
 
-    try:
-        from app import models  # noqa: F401
+    # Serve built React SPA assets if frontend/dist exists
+    dist_dir = base_dir / "frontend" / "dist"
+    assets_dir = dist_dir / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
-        attach_sqlalchemy_hooks(engine, settings, siem_logger)
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        index_file = dist_dir / "index.html"
+        if index_file.exists():
+            return FileResponse(str(index_file))
+        raise HTTPException(
+            status_code=404,
+            detail="Frontend bundle not built. Run 'npm run build' inside frontend/ or start Vite dev server.",
+        )
+
+    try:
+        from models import CompanyRecord, Employee, FileAsset, User  # noqa: F401
+
+        attach_sqlalchemy_hooks(engine, settings, portal_logger)
         Base.metadata.create_all(bind=engine)
     except Exception as exc:
-        siem_logger.log_event(
+        portal_logger.log_event(
             "database",
             "DB_CONNECTION_FAILURE",
             f"Initial database setup failed: {type(exc).__name__}",

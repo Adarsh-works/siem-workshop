@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create or promote an administrator account for SIEM Lab Portal."""
+"""Create or update an administrator account for Company Management Portal."""
 
 from __future__ import annotations
 
@@ -11,24 +11,26 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import create_app
-from app.models import User
+from models.user import User
+from services.auth_service import validate_password_strength
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Create an admin account in SIEM Lab Portal")
+    parser = argparse.ArgumentParser(description="Create an admin account in Company Management Portal")
     parser.add_argument("--username", default="admin", help="Admin username (default: admin)")
-    parser.add_argument("--email", default="admin@siem-lab.local", help="Admin email")
-    parser.add_argument("--full-name", default="Lab Administrator", help="Full name")
+    parser.add_argument("--email", default="admin@company.local", help="Admin email")
+    parser.add_argument("--full-name", default="Portal Administrator", help="Full name")
     parser.add_argument("--password", default=None, help="Admin password (prompted if omitted)")
     args = parser.parse_args()
 
-    password = args.password or getpass.getpass("Enter admin password (min 8 chars): ")
-    if len(password) < 8:
-        print("Error: password must be at least 8 characters.", file=sys.stderr)
+    password = args.password or getpass.getpass("Enter admin password (min 8 chars, upper+lower+digit): ")
+    ok_pw, pw_err = validate_password_strength(password)
+    if not ok_pw:
+        print(f"Error: {pw_err}", file=sys.stderr)
         return 1
 
     app = create_app()
-    logger = app.state.siem_logger
+    logger = app.state.portal_logger
     db = app.state.session_factory()
     try:
         existing = db.query(User).filter(User.username == args.username).first()
@@ -42,7 +44,7 @@ def main() -> int:
             logger.log_event(
                 "application",
                 "USER_UPDATED",
-                f"CLI script updated/promoted admin '{existing.username}'",
+                f"CLI script updated admin '{existing.username}'",
                 severity="INFO",
                 username="cli",
                 details={"target_user": existing.username, "role": "admin"},

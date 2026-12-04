@@ -15,7 +15,6 @@ class Base(DeclarativeBase):
 
 
 def create_db_engine(database_uri: str) -> Engine:
-    """Create SQLAlchemy engine configured for PostgreSQL or SQLite fallback."""
     connect_args = {}
     if database_uri.startswith("sqlite"):
         connect_args["check_same_thread"] = False
@@ -28,12 +27,10 @@ def create_db_engine(database_uri: str) -> Engine:
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:
-    """Build session factory bound to the given engine."""
     return sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:
-    """FastAPI dependency yielding a scoped SQLAlchemy Session per request."""
     session_factory: sessionmaker[Session] = request.app.state.session_factory
     db = session_factory()
     try:

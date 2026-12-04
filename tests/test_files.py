@@ -1,60 +1,51 @@
-"""Secure file upload, download, validation, and deletion tests."""
+"""File upload, listing, download, validation, and deletion tests."""
 
 from __future__ import annotations
 
 import io
 from pathlib import Path
 
-from app.models import UploadedFile
+from models.file_asset import FileAsset
 from tests.conftest import login_client
 
 
-def test_file_upload_download_delete_lifecycle(app, client, normal_user, read_logs):
-    login_client(client, "analyst1", "AnalystPass#2026")
+def test_file_lifecycle_and_logging(app, client, staff_user, read_logs):
+    login_client(client, "j.miller", "StaffPass#2026")
 
-    up_resp = client.post(
-        "/files/upload",
-        files={"file": ("sample_audit.log", io.BytesIO(b"2026-12-03 sample log line\n"), "text/plain")},
-        data={"description": "Workshop sample log"},
-        follow_redirects=True,
+    up = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("invoice_q4.csv", io.BytesIO(b"company invoice data\n"), "text/csv")},
+        data={"category": "invoice", "description": "Q4 vendor invoice"},
     )
-    assert up_resp.status_code == 200
-    assert "sample_audit.log" in up_resp.text
+    assert up.status_code == 201
+    fid = up.json()["id"]
 
     with app.state.session_factory() as db:
-        rec = db.query(UploadedFile).filter(UploadedFile.original_filename == "sample_audit.log").first()
+        rec = db.get(FileAsset, fid)
         assert rec is not None
-        file_id = rec.id
-        disk_path = Path(app.state.settings.UPLOAD_FOLDER) / rec.stored_filename
-        assert disk_path.exists()
+        disk = Path(app.state.settings.UPLOAD_FOLDER) / rec.stored_filename
+        assert disk.exists()
 
-    dl_resp = client.get(f"/files/{file_id}/download")
-    assert dl_resp.status_code == 200
-    assert "sample log line" in dl_resp.text
+    dl = client.get(f"/api/v1/files/{fid}/download")
+    assert dl.status_code == 200
+    assert "company invoice data" in dl.text
 
-    del_resp = client.post(f"/files/{file_id}/delete", follow_redirects=False)
-    assert del_resp.status_code == 303
-    assert not disk_path.exists()
+    dele = client.delete(f"/api/v1/files/{fid}")
+    assert dele.status_code == 200
+    assert not disk.exists()
 
-    file_logs = read_logs("file_operations")
-    types = {e["event_type"] for e in file_logs}
+    types = {e["event_type"] for e in read_logs("file_operations")}
     assert {"FILE_UPLOAD", "FILE_DOWNLOAD", "FILE_DELETE"}.issubset(types)
 
 
-def test_disallowed_extension_and_traversal_logged(client, normal_user, read_logs):
-    login_client(client, "analyst1", "AnalystPass#2026")
-
-    bad_resp = client.post(
-        "/files/upload",
-        files={"file": ("../../evil.exe", io.BytesIO(b"MZ_BINARY"), "application/octet-stream")},
-        data={"description": "Blocked file"},
-        follow_redirects=True,
+def test_disallowed_file_and_traversal_logged(client, staff_user, read_logs):
+    login_client(client, "j.miller", "StaffPass#2026")
+    resp = client.post(
+        "/api/v1/files/upload",
+        files={"file": ("../../payload.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
+        data={"category": "general"},
     )
-    assert bad_resp.status_code == 200
-    assert "File type not allowed" in bad_resp.text
-
-    sec_logs = read_logs("security")
-    file_logs = read_logs("file_operations")
-    assert any(e["event_type"] == "SUSPICIOUS_ACTIVITY" for e in sec_logs)
-    assert any(e["event_type"] == "INVALID_INPUT" for e in sec_logs)
-    assert any(e["event_type"] == "FILE_UPLOAD" and e["details"]["outcome"] == "rejected" for e in file_logs)
+    assert resp.status_code == 400
+    assert "File type not allowed" in resp.json()["error"]
+    sec_types = {e["event_type"] for e in read_logs("security")}
+    assert {"SUSPICIOUS_ACTIVITY", "INVALID_INPUT"}.issubset(sec_types)

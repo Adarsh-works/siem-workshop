@@ -1,86 +1,95 @@
 #!/usr/bin/env python3
-"""Seed synthetic test users and operational activity records for workshop labs."""
+"""Seed sample company users, employees, and operational records for workshop use."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import create_app
-from app.models import ActivityRecord, User
+from models.employee import Employee
+from models.record import CompanyRecord
+from models.user import User
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Seed synthetic lab users and activity records")
+    parser = argparse.ArgumentParser(description="Seed sample company data")
     parser.add_argument(
         "--default-password",
-        default="LabAnalyst#2026",
-        help="Password assigned to synthetic lab test accounts",
+        default="PortalStaff#2026",
+        help="Password assigned to sample staff accounts",
     )
     args = parser.parse_args()
 
     app = create_app()
-    logger = app.state.siem_logger
+    logger = app.state.portal_logger
     db = app.state.session_factory()
     try:
-        synthetic_users = [
-            ("soc_analyst1", "analyst1@siem-lab.local", "Alex Rivera", "user"),
-            ("soc_analyst2", "analyst2@siem-lab.local", "Priya Nair", "user"),
-            ("ir_lead", "irlead@siem-lab.local", "Jordan Chen", "admin"),
+        sample_users = [
+            ("j.miller", "j.miller@company.local", "Jordan Miller", "manager"),
+            ("p.nair", "p.nair@company.local", "Priya Nair", "staff"),
+            ("a.rivera", "a.rivera@company.local", "Alex Rivera", "staff"),
         ]
-        created_users = []
-        for uname, email, fname, role in synthetic_users:
-            user = db.query(User).filter(User.username == uname).first()
-            if user is None:
-                user = User(username=uname, email=email, full_name=fname, role=role, is_active=True)
-                user.set_password(args.default_password)
-                db.add(user)
-                db.flush()
-                created_users.append(user)
-                logger.log_event(
-                    "application",
-                    "USER_CREATED",
-                    f"Seeded synthetic workshop account '{uname}'",
-                    severity="INFO",
-                    username="cli",
-                    details={"target_user": uname, "role": role},
-                )
+        for uname, email, fname, role in sample_users:
+            if db.query(User).filter(User.username == uname).first() is None:
+                u = User(username=uname, email=email, full_name=fname, role=role, is_active=True)
+                u.set_password(args.default_password)
+                db.add(u)
+        db.flush()
 
-        if db.query(ActivityRecord).count() == 0:
-            owner = db.query(User).first()
-            if owner:
-                samples = [
-                    ("Verify Splunk Universal Forwarder TLS handshake", "audit", "resolved", "LOW", "Confirmed UF connectivity to Windows 11 Splunk indexer on port 9997."),
-                    ("Investigate repeated SSH/portal login failures", "investigation", "in_progress", "HIGH", "Correlated authentication.jsonl LOGIN_FAILED events from 198.51.100.23."),
-                    ("Nginx reverse proxy rate-limit tuning", "change", "open", "MEDIUM", "Reviewed X-Forwarded-For header preservation and 429 response logging."),
-                    ("PostgreSQL slow query threshold validation", "maintenance", "open", "LOW", "Validated DB_SLOW_QUERY logging at 100ms threshold."),
-                ]
-                for title, cat, status, sev, desc in samples:
-                    rec = ActivityRecord(
+        owner = db.query(User).first()
+        if db.query(Employee).count() == 0:
+            employees = [
+                ("EMP-1001", "Jordan Miller", "j.miller@company.local", "Operations", "Operations Manager", "active", "+1-555-0101", date.today() - timedelta(days=400)),
+                ("EMP-1002", "Priya Nair", "p.nair@company.local", "Engineering", "Platform Engineer", "active", "+1-555-0102", date.today() - timedelta(days=240)),
+                ("EMP-1003", "Alex Rivera", "a.rivera@company.local", "Finance", "Financial Analyst", "active", "+1-555-0103", date.today() - timedelta(days=120)),
+                ("EMP-1004", "Kim Chen", "k.chen@company.local", "IT", "Systems Administrator", "on_leave", "+1-555-0104", date.today() - timedelta(days=600)),
+            ]
+            for code, name, email, dept, title, status, phone, hdate in employees:
+                db.add(
+                    Employee(
+                        employee_code=code,
+                        full_name=name,
+                        email=email,
+                        department=dept,
+                        job_title=title,
+                        employment_status=status,
+                        phone=phone,
+                        hire_date=hdate,
+                        created_by_id=owner.id if owner else None,
+                    )
+                )
+            db.flush()
+
+        if db.query(CompanyRecord).count() == 0 and owner is not None:
+            first_emp = db.query(Employee).first()
+            records = [
+                ("REC-2026-001", "Q4 Server Hardware Procurement", "procurement", "approved", date.today() - timedelta(days=10), 14500.00, "Approved hardware refresh order for regional office."),
+                ("REC-2026-002", "Annual Employee Handbook Sign-off", "hr", "pending", date.today() - timedelta(days=3), None, "Pending department acknowledgements."),
+                ("REC-2026-003", "Workstation Asset Inventory Audit", "it_asset", "approved", date.today() - timedelta(days=1), None, "Completed quarterly laptop serial number reconciliation."),
+                ("REC-2026-004", "Monthly Vendor Invoice Batch", "finance", "draft", date.today(), 3250.75, "Draft invoice batch awaiting finance review."),
+            ]
+            for ref, title, cat, status, rdate, amt, notes in records:
+                db.add(
+                    CompanyRecord(
+                        reference_code=ref,
                         title=title,
                         category=cat,
                         status=status,
-                        severity=sev,
-                        description=desc,
-                        source_ip="127.0.0.1",
+                        record_date=rdate,
+                        amount=amt,
+                        notes=notes,
+                        employee_id=first_emp.id if first_emp else None,
                         owner_id=owner.id,
                     )
-                    db.add(rec)
-                    db.flush()
-                    logger.log_event(
-                        "application",
-                        "RECORD_CREATED",
-                        f"Seeded activity record #{rec.id}: {rec.title}",
-                        severity="INFO",
-                        username=owner.username,
-                        details={"record_id": rec.id, "category": cat},
-                    )
+                )
 
         db.commit()
-        print(f"Seed complete. New synthetic users created: {len(created_users)}.")
+        print("Sample users, employees, and company records seeded.")
     finally:
         db.close()
         logger.close()

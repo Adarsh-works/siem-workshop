@@ -1,9 +1,0 @@
-{% extends "base.html" %}
-{% set code = 403 %}
-{% set title = "Access Denied" %}
-{% set sev = "WARNING" %}
-{% set message = reason or "You do not have permission to access this resource. This event has been logged." %}
-{% block title %}403 Forbidden — SIEM Lab Portal{% endblock %}
-{% block page_heading %}Access Denied{% endblock %}
-{% block content %}{% include "errors/_error_body.html" %}{% endblock %}
-{% block auth_content %}{% include "errors/_error_body.html" %}{% endblock %}

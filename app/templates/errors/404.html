@@ -1,9 +1,0 @@
-{% extends "base.html" %}
-{% set code = 404 %}
-{% set title = "Resource Not Found" %}
-{% set sev = "WARNING" %}
-{% set message = "The requested URL was not found on this server. This HTTP 404 event has been logged." %}
-{% block title %}404 Not Found — SIEM Lab Portal{% endblock %}
-{% block page_heading %}Not Found{% endblock %}
-{% block content %}{% include "errors/_error_body.html" %}{% endblock %}
-{% block auth_content %}{% include "errors/_error_body.html" %}{% endblock %}
